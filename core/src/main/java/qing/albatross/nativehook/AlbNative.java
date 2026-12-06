@@ -24,8 +24,11 @@ import java.lang.reflect.Modifier;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import qing.albatross.annotation.FuncAfterCall;
 import qing.albatross.annotation.FuncBackup;
+import qing.albatross.annotation.FuncBeforeCall;
 import qing.albatross.annotation.FuncHook;
+import qing.albatross.annotation.FuncReplace;
 import qing.albatross.annotation.Symbol;
 import qing.albatross.annotation.TargetLibrary;
 import qing.albatross.core.Albatross;
@@ -45,6 +48,10 @@ public class AlbNative {
 
   static native void dlclose(long obj);
 
+  // local/hidden 符号解析（含 .symtab 里的 LOCAL 符号，如 arm64 libc 的 __openat）：
+  // 失败返回 0，原因写 errorOut[0]（SYM_ERR_*）
+  static native long resolveLocalSymbolNative(String lib, String symbol, int[] errorOut);
+
   static native void iterLib(Object callback);
 
   public static native void hookInit(String logPath);
@@ -58,7 +65,7 @@ public class AlbNative {
   // 延迟 hook: 目标库尚未加载时先登记, 加载完成后自动安装(见 DelayedHookRecord)
   // symbol 或 offset 二选一: symbol 为 null 时按 offset(ELF vaddr)登记
   static native long hookInstrumentDelayedNative(String lib, String symbol, long offset,
-                                                 Object onEnter, Object onLeave, Object userdata, Object record);
+      Object onEnter, Object onLeave, Object userdata, Object record);
 
   static native long delayedHookIdNative(long handle);
 
@@ -82,7 +89,7 @@ public class AlbNative {
 
   // CModule: 进程内 tcc 动态编译; 失败返回 0, 错误文本写入 errorOut[0]
   static native long cmoduleCompileNative(String source, String options,
-                                          String[] symbolNames, long[] symbolAddrs, String[] errorOut);
+      String[] symbolNames, long[] symbolAddrs, String[] errorOut);
 
   static native long cmoduleGetSymbolNative(long handle, String name);
 
@@ -133,10 +140,27 @@ public class AlbNative {
 
   static native void stalkerFollowThread(long threadId, int eventMask, int batchEvents, Object transformer);
 
+  /** 同 stalkerFollowThread, 但返回 ALB_STALKER_FOLLOW_* (0=成功) */
+  static native int stalkerTryFollowThread(long threadId, int eventMask, int batchEvents,
+      Object transformer);
+
   static native void stalkerUnfollowThread(long threadId);
 
   /** 追踪窗口: 毫秒数(0 = 不限时; 未调用 = 默认 60000 兜底); 同时开启新一轮窗口 */
   static native void stalkerSetTimeout(int timeoutMs);
+
+  /**
+   * 只写追踪窗口配置(超时毫秒数 + 事件数上限), 与 {@link #stalkerSetTimeout} 的区别:
+   * <b>不清停止状态、不重新武装、不开新窗口</b>。它不给"用户显式开新窗口"用, 而是给
+   * "先配置、后校验"的入口用({@code Stalker.tryFollowThread(long,
+   * StalkerConfig)}): 后面的 tid 校验失败时已停窗口必须保持停止
+   * ({@code getStopReason()} 不变); 校验通过时 native follow() 自己清停止状态,
+   * create_exec_ctx() 会按这份配置开窗。
+   *
+   * @param timeoutMs 同 stalkerSetTimeout(0 = 不限时)
+   * @param maxEvents 同 stalkerSetMaxEvents(0 = 不限)
+   */
+  static native void stalkerConfigureWindow(int timeoutMs, int maxEvents);
 
   /** 事件数上限(0 = 不限); 抓到该数量事件后自动停止(软上限, 5ms 轮询) */
   static native void stalkerSetMaxEvents(int maxEvents);
@@ -144,7 +168,12 @@ public class AlbNative {
   /** 停止原因: 0 无 / 1 超时 / 2 事件数上限 */
   static native int stalkerGetStopReason();
 
-  /** 本次窗口内已投递的事件数 */
+  /**
+   * 本次窗口内引擎已生成(emit)的事件数(窗口开始/重新开窗时清零)。
+   *
+   * <p>含未投递的在途批次、也含被桥丢弃的事件, 不是"listener 已收到"的事件数;
+   * 超时/上限的 STOPPED 标记事件不经计数点, 不计数。
+   */
   static native long stalkerGetEventCount();
 
   static native long stalkerFollowFunction(long address, int eventMask, int batchEvents, Object transformer);
@@ -180,7 +209,7 @@ public class AlbNative {
    * 访问宽度、上限 64 字节; 不需要这笔开销时传 TRACE_FLAG_MEM_BYTES_OFF。
    */
   public static native boolean stalkerTraceFunction(String lib, String symbol, long address,
-                                                    int timeoutMs, int maxEvents, int flags, String logPath);
+      int timeoutMs, int maxEvents, int flags, String logPath);
 
   /** 停止默认 trace 并落盘(含取消延迟登记); 未启动返回 false */
   public static native boolean stalkerTraceStop();
@@ -251,10 +280,14 @@ public class AlbNative {
 
   static void stalkerTransformCallback(long iterator, Object transformer) {
     StalkerIteratorImpl impl = new StalkerIteratorImpl(iterator);
+    boolean completed = false;
     try {
       ((StalkerTransformer) transformer).transform(impl);
+      completed = true;
     } finally {
-      impl.ensureTransformed();
+      /* completed=false(transformer 抛异常)时保证生成的块完整: 已消费但未 keep
+       * 的指令必须先补 keep, 否则块少一条指令、栈/寄存器语义被破坏 */
+      impl.ensureTransformed(completed);
     }
   }
 
@@ -298,6 +331,39 @@ public class AlbNative {
       return null;
     return new DlInfo(handle);
   }
+
+  /**
+   * 按库名解析符号，**包含 LOCAL/HIDDEN**（只在 .symtab 里、不在 .dynsym 的符号）。
+   *
+   * <p>典型目标：arm64 bionic libc 的 {@code __openat} —— libc.map.txt 把它标成
+   * {@code # arm x86}，arm64 上不在 .dynsym，{@link #openLib}/{@link DlInfo#getSymbol}
+   * （内部是 libc dlsym）拿不到；而 open/openat/fopen/__open_2/opendir 最终都
+   * {@code bl __openat}，它是 io 拦截唯一的 choke point。
+   *
+   * <p>lib 与 {@link #openLib} 同口径：进程 maps 路径里的子串（{@code "libc.so"}、
+   * 完整路径、in-apk 库名都可以）。解析路径：dynsym → 文件 .symtab →
+   * .gnu_debugdata → 已加载镜像 dynsym。
+   *
+   * @param errorOut 可空；非空时 {@code errorOut[0]} 写入错误码（见 {@link #SYM_*}），
+   *                 成功为 {@link #SYM_OK}
+   * @return 符号地址；失败返回 0（原因看 errorOut）
+   */
+  public static long resolveLocalSymbol(String lib, String symbol, int[] errorOut) {
+    return resolveLocalSymbolNative(lib, symbol, errorOut);
+  }
+
+  /** 同 {@link #resolveLocalSymbol(String, String, int[])}，失败返回 0。 */
+  public static long resolveLocalSymbol(String lib, String symbol) {
+    return resolveLocalSymbolNative(lib, symbol, null);
+  }
+
+  /** AlbResolveModuleSymbol 的返回码（与 include/albatross.h 的 ALB_SYM_* 一致）。 */
+  public static final int SYM_OK = 0;
+  public static final int SYM_ERR_ARG = -1;
+  public static final int SYM_ERR_MODULE = -2;
+  public static final int SYM_ERR_NOT_FOUND = -3;
+  public static final int SYM_ERR_NO_SYMTAB = -4;
+
 
   static {
     try {
@@ -347,13 +413,13 @@ public class AlbNative {
    * 注册 leave 只会让框架去种一个永远到不了的陷阱。
    */
   public static DelayedHookRecord hookInstructionDelayed(String lib, String function,
-                                                         InstructionCallback onEnter, InstructionCallback onLeave, Object userdata) {
+      InstructionCallback onEnter, InstructionCallback onLeave, Object userdata) {
     return hookInstructionDelayed(lib, function, onEnter, onLeave, userdata, null);
   }
 
   public static DelayedHookRecord hookInstructionDelayed(String lib, String function,
-                                                         InstructionCallback onEnter, InstructionCallback onLeave, Object userdata,
-                                                         DelayedHookApplied onApplied) {
+      InstructionCallback onEnter, InstructionCallback onLeave, Object userdata,
+      DelayedHookApplied onApplied) {
     return registerDelayedHook(lib, function, 0, onEnter, onLeave, userdata, onApplied);
   }
 
@@ -364,19 +430,19 @@ public class AlbNative {
    * 其余语义（安装时机/状态/取消/回调）与按符号名的重载一致。
    */
   public static DelayedHookRecord hookInstructionDelayed(String lib, long offset,
-                                                         InstructionCallback onEnter, InstructionCallback onLeave, Object userdata) {
+      InstructionCallback onEnter, InstructionCallback onLeave, Object userdata) {
     return hookInstructionDelayed(lib, offset, onEnter, onLeave, userdata, null);
   }
 
   public static DelayedHookRecord hookInstructionDelayed(String lib, long offset,
-                                                         InstructionCallback onEnter, InstructionCallback onLeave, Object userdata,
-                                                         DelayedHookApplied onApplied) {
+      InstructionCallback onEnter, InstructionCallback onLeave, Object userdata,
+      DelayedHookApplied onApplied) {
     return registerDelayedHook(lib, null, offset, onEnter, onLeave, userdata, onApplied);
   }
 
   private static DelayedHookRecord registerDelayedHook(String lib, String symbol, long offset,
-                                                       InstructionCallback onEnter, InstructionCallback onLeave, Object userdata,
-                                                       DelayedHookApplied onApplied) {
+      InstructionCallback onEnter, InstructionCallback onLeave, Object userdata,
+      DelayedHookApplied onApplied) {
     if (lib == null || (onEnter == null && onLeave == null))
       return null;
     if (symbol == null && offset == 0)
@@ -530,7 +596,12 @@ public class AlbNative {
       } else if ((funcHook = m.getAnnotation(FuncHook.class)) != null) {
         hookWay = HookAction.HOOK_METHOD;
         names = funcHook.value();
-      }  else {
+      } else if (m.getAnnotation(FuncReplace.class) != null
+          || m.getAnnotation(FuncBeforeCall.class) != null
+          || m.getAnnotation(FuncAfterCall.class) != null) {
+        Albatross.log("hook way of " + m + " not implemented yet");
+        continue;
+      } else {
         continue;
       }
       long targetAddress = 0;

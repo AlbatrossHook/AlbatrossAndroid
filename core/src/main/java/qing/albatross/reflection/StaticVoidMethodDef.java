@@ -39,7 +39,14 @@ public class StaticVoidMethodDef extends VoidMethodDef {
   }
 
   public void invoke(Object receiver, Object... args) {
-    throw new RuntimeException("static method not support invoke,please use call instead");
+    if (receiver != null)
+      throw new RuntimeException("static method " + method + " not support invoke,please use call instead");
+    try {
+      this.method.invoke(null, args);
+    } catch (Exception e) {
+      Albatross.log("StaticVoidMethodDef", e);
+    }
+
   }
 
   public void call(Object... args) {

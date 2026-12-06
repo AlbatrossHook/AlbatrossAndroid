@@ -23,6 +23,7 @@ import java.util.Set;
 import qing.albatross.annotation.ArgumentType;
 import qing.albatross.annotation.ArgumentTypeName;
 import qing.albatross.annotation.ByName;
+import qing.albatross.annotation.TargetClass;
 import qing.albatross.core.Albatross;
 
 class MethodDefBase extends ReflectionBase {
@@ -37,10 +38,19 @@ class MethodDefBase extends ReflectionBase {
     String fieldName = field.getName();
     ArgumentType argumentType = field.getAnnotation(ArgumentType.class);
     ArgumentTypeName typeName;
-    ClassLoader classLoader = cls.getClassLoader();
     ByName byName;
     if (argumentType != null) {
+      String[] className = argumentType.className();
+      if (className.length > 0) {
+        Class<?> new_clz = Albatross.findClass(className);
+        if (new_clz != null) {
+          cls = new_clz;
+        }
+      } else if (argumentType.targetClass() != TargetClass.class) {
+        cls = argumentType.targetClass();
+      }
       Class<?>[] parameterTypes = argumentType.value();
+      ClassLoader classLoader = cls.getClassLoader();
       Albatross.checkParameterTypes(dependencies, parameterTypes, null, classLoader);
       if (argumentType.exactSearch())
         this.method = ReflectUtils.findMethod(cls, fieldName, parameterTypes);
@@ -48,12 +58,22 @@ class MethodDefBase extends ReflectionBase {
         this.method = ReflectUtils.findDeclaredMethodWithSubArgType(cls, fieldName, parameterTypes);
     } else if ((typeName = field.getAnnotation(ArgumentTypeName.class)) != null) {
       String[] classes = typeName.value();
+      String[] className = typeName.className();
+      if (className.length > 0) {
+        Class<?> new_clz = Albatross.findClass(className);
+        if (new_clz != null) {
+          cls = new_clz;
+        }
+      } else if (typeName.targetClass() != TargetClass.class) {
+        cls = typeName.targetClass();
+      }
+      ClassLoader classLoader = cls.getClassLoader();
       Class<?>[] paramClasses = ReflectUtils.getArgumentTypesFromString(classes, classLoader, false);
       this.method = ReflectUtils.findMethod(cls, fieldName, paramClasses);
     } else if ((byName = field.getAnnotation(ByName.class)) != null) {
       if (!byName.value().isEmpty())
         fieldName = byName.value();
-      this.method = ReflectUtils.findDeclaredMethodByName(cls, fieldName,byName.onlyAnno());
+      this.method = ReflectUtils.findDeclaredMethodByName(cls, fieldName, byName.onlyAnno());
     } else {
       this.method = ReflectUtils.findMethod(cls, fieldName);
     }

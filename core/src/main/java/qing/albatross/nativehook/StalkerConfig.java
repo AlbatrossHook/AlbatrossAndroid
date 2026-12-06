@@ -33,7 +33,7 @@ public final class StalkerConfig {
   public boolean compileEvents;
   /** 批量事件缓冲容量(事件数), 缓冲满后投递线程可取到一批 */
   public int eventBatchSize = 4096;
-  // 坑见 doc/pitfalls/pitfall-trace-window-timeout-20261004.md（默认 60s 兜底 / 只 disarm 不 unhook）
+  // 默认 60s 兜底 / 只 disarm 不 unhook
   /**
    * 追踪窗口时长(毫秒): 到点自动停止(停止原因 timeout)。
    * 默认 60000 兜底, 防止"忘了停"的追踪一直跑; 显式传 0 = 不限时。

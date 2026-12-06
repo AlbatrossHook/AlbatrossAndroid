@@ -43,7 +43,9 @@ public interface StalkerIterator {
   /**
    * 在当前指令前插入执行期回调: 生成代码每次执行到该点时回调一次,
    * 可通过 {@link NativeCpuContext} 读写寄存器。
-   * arm32 暂不支持, 抛 UnsupportedOperationException。
+   * 注意 arm32 上 {@link NativeCpuContext#getPC()} 是"剥位"地址(frida 语义,
+   * 与 native C 用例一致), 而 {@link #address()} 按 thumb 带位口径输出 ——
+   * 要对照插入点请用 {@code address() & ~1}。
    */
   void putCallout(StalkerCallout callout);
 }

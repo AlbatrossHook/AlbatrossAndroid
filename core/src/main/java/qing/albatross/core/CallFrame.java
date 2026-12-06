@@ -32,6 +32,9 @@ public class CallFrame {
 
   MethodCallHook callHook;
   long contextId;
+  // 本次调用的回调链快照（dispatchBefore 写入，dispatchAfter 逆序执行）。
+  // 与 volatile 数组配合：卸载/新增只影响后续调用，在途调用始终看到进入时的链。
+  MethodHookCallback[] hookChain;
   private Object[] args;
   private Throwable throwable;
 
@@ -82,6 +85,7 @@ public class CallFrame {
   private void reset(MethodCallHook hook, long ctxId) {
     callHook = hook;
     contextId = ctxId;
+    hookChain = null;
     args = null;
     throwable = null;
   }

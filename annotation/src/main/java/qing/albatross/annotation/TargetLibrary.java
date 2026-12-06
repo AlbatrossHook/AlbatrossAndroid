@@ -24,4 +24,5 @@ import java.lang.annotation.Target;
 @Target(ElementType.TYPE)
 public @interface TargetLibrary {
   String[] value() default {};
+  boolean pendingHook() default false;
 }

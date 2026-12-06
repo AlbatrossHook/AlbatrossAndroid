@@ -16,6 +16,7 @@
 package qing.albatross.annotation;
 
 import static qing.albatross.annotation.ExecutionOption.DEFAULT_OPTION;
+import static qing.albatross.annotation.ExecutionOption.DO_NOTHING;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -33,7 +34,7 @@ public @interface StaticMethodBackup {
   int minAppVersion() default 0;
   int maxAppVersion() default 0x7fffffff;
   int appVersion() default 0;
-  int targetExec() default DEFAULT_OPTION;
+  int targetExec() default DO_NOTHING;
   byte option() default DefOption.DEFAULT;
   boolean required() default false;
   byte minSdk() default 0;

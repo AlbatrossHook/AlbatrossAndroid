@@ -17,12 +17,19 @@ package qing.albatross.classloader;
 
 import dalvik.system.BaseDexClassLoader;
 import qing.albatross.annotation.ExecutionOption;
-import qing.albatross.annotation.FieldRef;
 import qing.albatross.annotation.TargetClass;
+import qing.albatross.reflection.FieldDef;
 
-@TargetClass(value = BaseDexClassLoader.class,targetExec = ExecutionOption.DO_NOTHING)
+/**
+ * {@code dalvik.system.BaseDexClassLoader} 的镜像。
+ * <p>
+ * 字段走 {@link FieldDef}，原因见 {@link Element}（AOT 会把 {@code @FieldRef} 的偏移烤死）。
+ * 读取点直接用目标对象做 receiver（{@code pathList.get(classLoader)}），不需要再
+ * {@code Albatross.convert()} 成镜像实例。
+ */
+@TargetClass(value = BaseDexClassLoader.class, targetExec = ExecutionOption.DO_NOTHING)
 public class BaseDexClassLoaderH {
-  @FieldRef
-  public DexPathList pathList;
+
+  public static FieldDef<DexPathList> pathList;
 
 }

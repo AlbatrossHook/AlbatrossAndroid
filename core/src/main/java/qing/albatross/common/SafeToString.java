@@ -150,7 +150,7 @@ public class SafeToString {
 
   /** Append a CharSequence directly, avoiding a full toString() allocation for builders/buffers. */
   private static StringBuilder appendCharSequence(StringBuilder builder, CharSequence value,
-                                                  int maxLength) {
+      int maxLength) {
     if (value == null) {
       return builder.append("null");
     }

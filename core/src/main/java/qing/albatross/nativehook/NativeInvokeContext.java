@@ -35,6 +35,12 @@ public class NativeInvokeContext {
   }
 
   public <T> T getNthArgument(int nth, Class<T> type) {
+    /* native 线程上没有当前线程可用的 JNI object 引用：栈槽是原始机器字，
+     * 不能当 jobject 传给 IsInstanceOf，否则 CheckJNI 会直接 abort
+     * （app32/API30 的 NativeInstructionHookTest native 分支实测）。
+     * native 分支的约定就是对象参数返回 null。 */
+    if (!isJavaThread())
+      return null;
     long address = AlbNative.getNthArgumentNative(mInvokeContext, nth);
     if (address == 0)
       return null;

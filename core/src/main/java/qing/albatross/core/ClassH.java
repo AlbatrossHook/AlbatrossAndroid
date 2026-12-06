@@ -21,7 +21,7 @@ import qing.albatross.classloader.DexCacheH;
 import qing.albatross.reflection.FieldDef;
 import qing.albatross.reflection.IntFieldDef;
 
-@TargetClass(value = Class.class,targetExec = ExecutionOption.DO_NOTHING)
+@TargetClass(value = Class.class, targetExec = ExecutionOption.DO_NOTHING)
 public class ClassH {
 
   static IntFieldDef objectSize;
@@ -32,7 +32,5 @@ public class ClassH {
 
   static IntFieldDef dexClassDefIndex;
 
-//  @FieldRef(option = DefOption.INSTANCE)
-//  DexCacheH dexCache;
   static FieldDef<DexCacheH> dexCache;
 }

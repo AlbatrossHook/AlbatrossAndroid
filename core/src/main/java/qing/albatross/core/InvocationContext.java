@@ -236,7 +236,7 @@ public class InvocationContext {
 
 
   public boolean appendArguments(StringBuilder builder, int maxTotalLength, int maxArrayElements,
-                                 boolean skipReceiver) {
+      boolean skipReceiver) {
     // Keep the same fast-path guard as getArguments() for synthetic/native callback contexts.
     if (invocationContext > 0 && invocationContext < 4096) {
       return false;

@@ -15,12 +15,18 @@
  */
 package qing.albatross.classloader;
 
-import qing.albatross.annotation.FieldRef;
 import qing.albatross.annotation.TargetClass;
+import qing.albatross.reflection.FieldDef;
 
+/**
+ * {@code dalvik.system.DexPathList} 的镜像。
+ * <p>
+ * 字段走 {@link FieldDef}，原因见 {@link Element}（AOT 会把 {@code @FieldRef} 的偏移烤死）。
+ * 泛型类型 {@code Element[]} 让 {@code Element} 作为依赖一起被 {@code hookClass} 绑定。
+ */
 @TargetClass
 public class DexPathList {
-  @FieldRef
-  public Element[] dexElements;
+
+  public static FieldDef<Element[]> dexElements;
 
 }

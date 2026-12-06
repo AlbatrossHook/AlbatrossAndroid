@@ -18,13 +18,24 @@ package qing.albatross.classloader;
 import java.io.File;
 
 import dalvik.system.DexFile;
-import qing.albatross.annotation.FieldRef;
 import qing.albatross.annotation.TargetClass;
+import qing.albatross.reflection.FieldDef;
 
+/**
+ * {@code dalvik.system.DexPathList$Element} 的镜像。
+ * <p>
+ * 字段走 {@link FieldDef}（运行期 {@code java.lang.reflect.Field.get}）而不是 {@code @FieldRef}：
+ * 镜像字段的偏移是运行期改写的，AOT 编译过的读取方会在 dex2oat 时把偏移烤进机器码，运行期改写
+ * 无效、会读到目标对象里**别的字段**。
+ * <p>
+ * 本类通过 {@code DexPathList.dexElements} 的泛型类型 {@code FieldDef<Element[]>} 成为依赖，由
+ * {@code hookClass} 递归绑定时初始化上面的 FieldDef，因此不需要自己调用 {@code Albatross.hookClass()}。
+ */
 @TargetClass
 public class Element {
-  @FieldRef
-  public File path;
-  @FieldRef
-  public DexFile dexFile;
+
+  public static FieldDef<File> path;
+
+  public static FieldDef<DexFile> dexFile;
+
 }

@@ -17,6 +17,8 @@ package qing.albatross.search;
 
 import java.lang.reflect.Member;
 
+import qing.albatross.search.SearchCallback;
+
 public class MethodSearchCallback implements SearchCallback<Member> {
 
   public int count;

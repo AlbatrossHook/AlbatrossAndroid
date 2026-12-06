@@ -18,6 +18,7 @@ package qing.albatross.search;
 import java.lang.reflect.Member;
 
 import qing.albatross.core.Albatross;
+import qing.albatross.search.FieldCallback;
 
 public class FieldSearchCallback implements FieldCallback {
 

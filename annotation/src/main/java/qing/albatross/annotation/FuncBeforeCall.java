@@ -13,34 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package qing.albatross.core;
-
-import static qing.albatross.annotation.ExecutionOption.DEFAULT_OPTION;
+package qing.albatross.annotation;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-import qing.albatross.annotation.DefOption;
-import qing.albatross.annotation.TargetClass;
-
-
+/**
+ * Marks a method as the "before call" slot of a target native function: it runs before the target
+ * body, then the original function continues.
+ */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)
-public @interface MethodHook {
+public @interface FuncBeforeCall {
   String[] value() default {};
-  String[] name() default {};
-  Class<?> targetClass() default TargetClass.class;
-  String[] className() default {};
-  String triggerFieldName() default  "";
-  int minAppVersion() default 0;
-  int maxAppVersion() default 0x7fffffff;
-  int appVersion() default 0;
-  int hookerExec() default DEFAULT_OPTION;
-  boolean isStatic() default false;
-  boolean required() default false;
-  byte option() default DefOption.DEFAULT;
-  byte minSdk() default 0;
-  byte maxSdk() default 0;
 }

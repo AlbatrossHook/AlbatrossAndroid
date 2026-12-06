@@ -19,7 +19,7 @@ package qing.albatross.exception;
 
 import java.lang.reflect.Method;
 
-public class RepetitiveBackupErr extends HookerStructErr{
+public class RepetitiveBackupErr  extends HookerStructErr{
   public RepetitiveBackupErr(Method method) {
     super("multiple repetitive backup method:" + method + " find");
   }

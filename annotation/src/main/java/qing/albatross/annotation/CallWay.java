@@ -13,10 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package qing.albatross.annotation;
 
 public class CallWay {
   public static final byte ORIGIN = 0;
   public static final byte CURRENT = 1;
   public static final byte MIRROR = 2;
+  public static final byte NO_JIT = 4;
+//  public static final byte INTERPRETER = 8;
 }

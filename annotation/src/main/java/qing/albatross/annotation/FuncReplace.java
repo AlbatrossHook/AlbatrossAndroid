@@ -13,8 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package qing.albatross.core;
+package qing.albatross.annotation;
 
-public interface MethodCallback {
-  Object call(CallFrame frame);
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+/**
+ * Marks a method as a full replacement of a target native function.
+ */
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+public @interface FuncReplace {
+  String[] value() default {};
 }

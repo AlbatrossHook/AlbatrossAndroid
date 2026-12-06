@@ -20,8 +20,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Arrays;
 
 /**
  * 一次 {@link Albatross#hookMethod(Member, MethodHook)} 的句柄，
@@ -37,14 +36,21 @@ public class MethodCallHook {
   private Method originalMethod;
   // 同一方法的多个回调在此聚合：kinds/返回类型/克隆备份只解析一份，
   // native 仅安装一个 trampoline。before 正序、after 逆序（pine/Xposed 语义）。
-  final List<MethodHookCallback> hooks = new CopyOnWriteArrayList<>();
+  //
+  // 并发模型：写路径（addHook/unHook）在 synchronized 内做 copy-on-write 并用 volatile
+  // 发布新数组；分发路径只读一次快照（进入本次调用的那一刻），不分配、不加锁。
+  // 不能用 CopyOnWriteArrayList 再 size()/get(i)：size() 只在循环初始化时取一次，
+  // unHook() 在 after 链执行期间清链会让后续 get(i) 越界（索引前移还会让 afterCall
+  // 重跑/漏跑），而且异常会被当成"被 hook 方法自己抛的异常"传给调用方。
+  private static final MethodHookCallback[] NO_HOOKS = new MethodHookCallback[0];
+  private volatile MethodHookCallback[] hooks = NO_HOOKS;
 
   /**
    * 卸载全部回调并摘除 trampoline（句柄失效，不可再 addHook）。
    */
   public synchronized void unHook() {
     if (listenerId != 0) {
-      hooks.clear();
+      hooks = NO_HOOKS; // 只影响后续调用；在途调用继续用自己进入时的快照
       Albatross.transactionBegin();
       Albatross.unHookMethodNative(listenerId);
       Albatross.transactionEnd(true);
@@ -61,11 +67,26 @@ public class MethodCallHook {
    * @return 回调原本存在且已移除
    */
   public synchronized boolean unHook(MethodHookCallback callback) {
-    if (!hooks.remove(callback))
-      return false;
-    if (hooks.isEmpty() && listenerId != 0) {
-      unHook();
+    MethodHookCallback[] cur = hooks;
+    int idx = -1;
+    for (int i = 0; i < cur.length; i++) {
+      if (cur[i] == callback) {
+        idx = i;
+        break;
+      }
     }
+    if (idx < 0)
+      return false;
+    if (cur.length == 1) {
+      hooks = NO_HOOKS; // 摘最后一个回调 = 摘整条链（synchronized 可重入）
+      if (listenerId != 0)
+        unHook();
+      return true;
+    }
+    MethodHookCallback[] next = new MethodHookCallback[cur.length - 1];
+    System.arraycopy(cur, 0, next, 0, idx);
+    System.arraycopy(cur, idx + 1, next, idx, cur.length - idx - 1);
+    hooks = next;
     return true;
   }
 
@@ -74,18 +95,29 @@ public class MethodCallHook {
     if (listenerId == 0) {
       throw new IllegalStateException("hook handle is dead: " + member);
     }
-    if (callback != null && !hooks.contains(callback)) {
-      hooks.add(callback);
+    if (callback == null)
+      return;
+    MethodHookCallback[] cur = hooks;
+    for (MethodHookCallback cb : cur) {
+      if (cb == callback)
+        return;
     }
+    MethodHookCallback[] next = Arrays.copyOf(cur, cur.length + 1);
+    next[cur.length] = callback;
+    hooks = next;
   }
 
   /** native 分发入口（参数为 ctxId）：从线程本地池取 CallFrame，before 正序聚合，
    * 任一返回 false 即跳过原方法；回调抛异常捕获后置入 ctx 待传播（跳过原方法）。 */
   boolean dispatchBefore(long ctxId) {
     CallFrame frame = CallFrame.begin(this, ctxId);
+    // 本次调用只认这一个快照：unHook/addHook 与在途分发并发时，卸载不会让 after 越界，
+    // 也不会让 after 配到别的回调；before/after 用同一份链，保证成对。
+    MethodHookCallback[] snapshot = hooks;
+    frame.hookChain = snapshot;
     boolean proceed = true;
     try {
-      for (MethodHookCallback cb : hooks) {
+      for (MethodHookCallback cb : snapshot) {
         if (!cb.beforeCall(frame))
           proceed = false;
       }
@@ -99,8 +131,11 @@ public class MethodCallHook {
   void dispatchAfter(long ctxId) {
     try {
       CallFrame frame = CallFrame.current();
-      for (int i = hooks.size() - 1; i >= 0; i--) {
-        hooks.get(i).afterCall(frame);
+      MethodHookCallback[] snapshot = frame.hookChain;
+      if (snapshot == null) // 兜底：正常路径 before 必然先执行并写入快照
+        snapshot = hooks;
+      for (int i = snapshot.length - 1; i >= 0; i--) {
+        snapshot[i].afterCall(frame);
       }
     } catch (Throwable t) {
       CallFrame.current().setThrowable(t); // afterCall 异常替换待传播异常
@@ -156,7 +191,7 @@ public class MethodCallHook {
    *
    * 反射的是真实方法（不再是堆克隆的伪造 jmethodID）：debuggable 进程里 ART 的 JNI id 是
    * 索引模式，伪造的克隆 id 一旦被编码（FromReflectedMethod / 调试器枚举 / 第三方反射展开）
-   * 就越界崩或静默毁堆，见 doc/pitfalls/pitfall-dynhook-clone-method-id-20261007.md。
+   * 就越界崩或静默毁堆。
    * 反射会再次进入被 hook 方法的 trampoline —— dynPrepareInvoke 在反射前武装"直通槽"，
    * trampoline 命中后直接尾跳到原 entry，不再重入 hook（嵌套的递归调用则照常进 hook）。
    *

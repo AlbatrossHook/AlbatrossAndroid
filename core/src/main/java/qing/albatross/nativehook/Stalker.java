@@ -46,7 +46,11 @@ public final class Stalker {
   private static Thread deliveryThread;
 
   static {
-    deliveryThread = new Thread(Stalker::deliverLoop, "AlbatrossStalkerPoll");
+    /* 线程名留空（默认 Thread-N）：反检测（FLAG_ANTI_DETECTION）不管线程名，目标 app 用
+     * Thread.getAllThreads()/getAllStackTraces() 或读 /proc/self/task/<tid>/comm 就能看见，
+     * 带框架字样的名字等于自报家门。也**不要**伪装成系统线程名（同名重复本身是异常）。
+     * 框架其它线程（注入 worker、内联防护 worker）同样不设名字。 */
+    deliveryThread = new Thread(Stalker::deliverLoop);
     deliveryThread.setDaemon(true);
     deliveryThread.start();
   }
@@ -111,15 +115,53 @@ public final class Stalker {
 
   /**
    * 追踪其他线程(ptrace 感染方式, 仅限同进程线程)。
-   * 注意: arm64 后端的跨线程 follow 尚未完工(会崩溃), 仅 x86/x64 可用。
+   *
+   * <p>arm64 / x86_64 / x86 后端均可用; i386 后端跨线程 follow 的事件投递仍有
+   * 既有缺口(demo 用例在该架构上跳过)。失败(线程不存在 / 已在追踪 / ptrace 被拒)
+   * 时本方法静默返回; 需要区分成功与否用
+   * {@link #tryFollowThread(long, StalkerConfig)}。
+   *
+   * <p>本方法走旧 JNI 路径(先 {@link #setTimeout} 开新窗口、再校验 tid), 所以
+   * <b>即使 follow 失败也已经清掉了上一轮的停止状态</b>; 需要"失败不复活已停窗口"
+   * 的语义请用 {@link #tryFollowThread(long, StalkerConfig)}。
    */
   public static void followThread(long threadId, StalkerConfig config) {
+    /* 保持旧 JNI 入口: release/jniLibs 是独立发布的资产, 旧库没有
+     * stalkerTryFollowThread; 走旧方法可继续兼容旧库(失败仍静默)。 */
     applyConfig(config);
     AlbNative.stalkerFollowThread(threadId, config.eventMask(), config.eventBatchSize,
         config.transformer);
   }
 
-  /** 结束指定线程的追踪。 */
+  /**
+   * 追踪其他线程并返回是否成功(失败原因对应 native 的 ALB_STALKER_FOLLOW_*)。
+   *
+   * <p>与 {@link #followThread(long, StalkerConfig)} 的关键区别在窗口语义:
+   * <b>失败不会清停止状态</b>——tid 不存在(ERR_THREAD)、已在追踪(ERR_BUSY)、
+   * 参数非法(ERR_ARG)时 {@link #getStopReason()} 保持原值, 上一轮因超时/事件数
+   * 上限停掉的窗口不会被这次失败调用"复活"。<b>成功</b>时按 config 的
+   * {@link StalkerConfig#timeoutMs} / {@link StalkerConfig#maxEvents} 开新窗口
+   * (native follow() 清停止状态, 首个 exec ctx 创建时按新配置起算)。
+   *
+   * <p>需要配套的新版 native 库(旧版 release so 既没有该 JNI 方法、也没有
+   * 配置用的 stalkerConfigureWindow, 调用会 UnsatisfiedLinkError; 两边是同一批
+   * 新增入口, 没有额外的版本兼容负担)。同一线程不要同时用 followThread 与
+   * {@link #followFunction}(每线程一个 exec ctx); unfollowThread 是协作式的:
+   * 目标线程在下一个块边界才退出插桩。
+   */
+  public static boolean tryFollowThread(long threadId, StalkerConfig config) {
+    if (threadId <= 0)
+      return false;
+    /* 配置阶段只写窗口参数(不清停止状态): 下面的 follow 可能因 tid 不存在/
+     * 重复 follow 失败, 已停的窗口必须保持停止(getStopReason() 不变)。
+     * 成功时 native follow() 自己清停止状态, create_exec_ctx() 按这份配置开窗。 */
+    applyWindowConfig(config);
+    applyListener(config);
+    return AlbNative.stalkerTryFollowThread(threadId, config.eventMask(),
+        config.eventBatchSize, config.transformer) == 0;
+  }
+
+  /** 结束指定线程的追踪(协作式: 目标在下一个块边界退出插桩)。 */
   public static void unfollowThread(long threadId) {
     AlbNative.stalkerUnfollowThread(threadId);
   }
@@ -180,7 +222,13 @@ public final class Stalker {
     AlbNative.stalkerClearExclusions();
   }
 
-  /** 代码已变更时使对应块的缓存失效, 重新编译。 */
+  /**
+   * 代码已变更时使对应块的缓存失效, 重新编译。
+   *
+   * <p>线程语义: 调用线程自己正被追踪时只作用于该线程; 其它线程(未被追踪的
+   * 控制器线程/主线程)调用时对所有被追踪线程生效 —— 可以在控制器线程上安全
+   * 调用, 用来响应"目标代码被改写"。
+   */
   public static void invalidate(long address) {
     AlbNative.stalkerInvalidate(address);
   }
@@ -208,7 +256,18 @@ public final class Stalker {
     AlbNative.stalkerActivate(target);
   }
 
-  /** 把 native 侧尚未投递的事件立即封批(通常在 unfollow 后调用以取回尾部事件)。 */
+  /**
+   * 把 native 侧尚未投递的事件立即封批(通常在 unfollow 后调用以取回尾部事件)。
+   *
+   * <p>只封批、不等待投递: 事件由专用投递线程(≥2ms 轮询)异步取走, 返回时该批可能
+   * 还没被取走, 紧接着读 listener 攒的列表会偏少甚至为空。要"取齐"请先轮询
+   * {@link #getEventCount()} 至连续几百毫秒不再增长(或等事件流尾部的 STOPPED 事件),
+   * 再读列表。
+   *
+   * <p>注意 STOPPED 只在窗口由超时/上限**自动停止**时产生: 手工 unfollow
+   * (含 {@link StalkerFollowHandle#unhook()}、{@link #unfollowCurrentThread()})不会
+   * 产生它, 那种情况只能按轮询 {@link #getEventCount()} 至稳定的方式取尾部事件。
+   */
   public static void flushEvents() {
     AlbNative.stalkerFlushEvents();
   }
@@ -242,7 +301,18 @@ public final class Stalker {
     return AlbNative.stalkerGetStopReason();
   }
 
-  /** 本次窗口内已投递的事件数(窗口开始/重新开窗时清零)。 */
+  /**
+   * 本次窗口内引擎已生成(emit)的事件数(窗口开始/重新开窗时清零)。
+   *
+   * <p>不是"listener 已收到"的事件数: 事件由投递线程异步取走, 返回时可能仍有未投递的
+   * 在途批次; 桥侧缓冲分配失败的事件会被丢弃但照常计数。另外超时/上限触发的 STOPPED
+   * 标记事件不经计数点, 它出现时列表长度可能比本值大 1。判定"listener 收齐了"请看
+   * 事件流尾部的 STOPPED 事件, 或轮询本值至稳定(见 {@link #flushEvents()})。
+   *
+   * <p>STOPPED 只在窗口由超时/上限**自动停止**时出现; 手工 unfollow(含
+   * {@link StalkerFollowHandle#unhook()}、{@link #unfollowCurrentThread()})不产生它,
+   * 那种情况请按轮询本值至稳定的方式取尾部事件。
+   */
   public static long getEventCount() {
     return AlbNative.stalkerGetEventCount();
   }
@@ -251,6 +321,23 @@ public final class Stalker {
     // 追踪窗口: 超时兜底 + 事件数上限(见 StalkerConfig.timeoutMs / maxEvents)
     AlbNative.stalkerSetTimeout(config.timeoutMs);
     AlbNative.stalkerSetMaxEvents(config.maxEvents);
+    applyListener(config);
+  }
+
+  /**
+   * 只写窗口配置(timeoutMs / maxEvents), 不清停止状态、不开新窗口
+   * (native 的 {@code stalkerConfigureWindow})。
+   *
+   * <p>给"先配置、后校验"的入口用: follow 失败(tid 不存在 / 重复 follow)时
+   * 已停窗口必须保持停止。成功时由 native follow() 清停止状态、create_exec_ctx()
+   * 按这份配置开窗, 所以不需要在这里 arm。
+   */
+  private static void applyWindowConfig(StalkerConfig config) {
+    AlbNative.stalkerConfigureWindow(config.timeoutMs, config.maxEvents);
+  }
+
+  /** 事件监听端与投递会话(与窗口配置无关: 任何入口都要更新)。 */
+  private static void applyListener(StalkerConfig config) {
     StalkerEventListener listener = config.eventListener;
     currentListener = listener;
     if (listener == null) {
