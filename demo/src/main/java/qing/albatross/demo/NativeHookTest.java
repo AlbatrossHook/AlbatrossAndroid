@@ -1,3 +1,19 @@
+/*
+ * Copyright 2025 QingWan (qingwanmail@foxmail.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package qing.albatross.demo;
 
 import java.util.ArrayList;
@@ -216,6 +232,13 @@ public class NativeHookTest {
     for (int i = 0; i < 10; i++)
       sumArgs.append(getSum10Arg(i)).append(',');
     check(sumGot == 65, "after sum10=" + sumGot + " backup received:" + sumArgs);
+    /* 逐个断言，不只比总和：栈参数基址错一格时 a8/a10 可能互换而总和不变
+     * （$Backup 的 sp+8 回归，见 此前修复）；总和断言抓不住这种置换。 */
+    for (int i = 0; i < 10; i++) {
+      int got = getSum10Arg(i);
+      check(got == i + 2, "sum10 backup arg[" + i + "]=" + got + " expect " + (i + 2)
+          + " (all args:" + sumArgs + ")");
+    }
 
     // void
     int counterBefore = getCounter();

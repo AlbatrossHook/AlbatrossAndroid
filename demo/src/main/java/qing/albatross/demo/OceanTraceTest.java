@@ -1,3 +1,19 @@
+/*
+ * Copyright 2025 QingWan (qingwanmail@foxmail.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package qing.albatross.demo;
 
 import java.lang.reflect.Member;
@@ -74,6 +90,12 @@ public class OceanTraceTest {
   public static void test() throws Exception {
     if (!OceanTracker.init(0))
       throw new IllegalStateException("OceanTracker.init(0) failed");
+    /* 预热靶子类: 类"可见初始化"之前静态方法的 entry 是 art_quick_resolution_trampoline,
+     * syncTrace() 会跳过未初始化类(这些入口在初始化时会被 ART 重设), 于是第一次调用会绕过
+     * interpreter::Execute, 第一个 CALL 事件静默丢失——全量套件里前置用例改写过入口时必现,
+     * 单跑该类时入口默认是解释器桥, 所以不复现。先触发一次类初始化, 之后 syncTrace 才能把
+     * 靶子方法拉回解释器。坑 */
+    OceanTraceTarget.keywordTarget("class-warm-up");
     loggerLog = OceanLogger.class.getDeclaredMethod("log", String.class);
     recorderMethod = OceanTraceTest.class.getDeclaredMethod("recorder", String.class);
     loggerHooked = Albatross.replace(loggerLog, recorderMethod);
@@ -133,6 +155,21 @@ public class OceanTraceTest {
     }
   }
 
+  /** 分批 spin: 每批之前重新 syncTrace()(把靶子方法重新拉回解释器)。
+   *  CALL 事件的唯一来源是 `interpreter::Execute` 钩子, 而 ART 会在窗口期间把方法入口
+   *  改回 nterp(Instrumentation::InitializeMethodsCode / GetOptimizedCodeFor 的
+   *  CanUseNterp 分支直接写 entry, 不经过我们的 UpdateMethodsCode/InstallStubsForMethod
+   *  钩子), 改回后该方法的调用不再经过 Execute → 事件静默丢失: 32 位全量顺序下
+   *  spin(5000) 实测只收到 97 个(单跑本类不复现, 64 位不复现)。分批重新拉回把
+   *  丢事件的窗口限制在一批之内。
+   *  坑 */
+  static void spinTraced(int loops, int chunk) {
+    for (int done = 0; done < loops; done += chunk) {
+      OceanTracker.syncTrace();
+      OceanTraceTarget.spin(chunk);
+    }
+  }
+
   /** 用例 4: 白名单包前缀内方法不派发 CALL 事件, removeWhitePackage 后恢复。
    *  白名单过滤只在 trace scope 含 kPackageFilter 时生效(默认 kAll 不含), 用例内显式设置并恢复 */
   static void testWhitePackage() throws Exception {
@@ -142,8 +179,7 @@ public class OceanTraceTest {
       /* 基线: 未加白名单时靶子包的事件可达 sinker(事件源是 spin 内层的 bump) */
       check(OceanTracker.traceMe(sinker, EventType.CALL), "traceMe baseline failed");
       try {
-        OceanTracker.syncTrace();
-        OceanTraceTarget.spin(5000);
+        spinTraced(5000, 500);
       } finally {
         if (OceanTracker.isCurrentThreadTraced())
           OceanTracker.stopTraceMe();
@@ -158,8 +194,7 @@ public class OceanTraceTest {
         sinker.calls.set(0);
         check(OceanTracker.traceMe(sinker, EventType.CALL), "traceMe whitelisted failed");
         try {
-          OceanTracker.syncTrace();
-          OceanTraceTarget.spin(5000);
+          spinTraced(5000, 500);
           check(sinker.calls.get() < 100,
               "白名单未生效(派发 " + sinker.calls.get() + " / 5000)");
           sinker.calls.set(0);
@@ -179,8 +214,7 @@ public class OceanTraceTest {
       sinker.calls.set(0);
       check(OceanTracker.traceMe(sinker, EventType.CALL), "traceMe restored failed");
       try {
-        OceanTracker.syncTrace();
-        OceanTraceTarget.spin(5000);
+        spinTraced(5000, 500);
       } finally {
         if (OceanTracker.isCurrentThreadTraced())
           OceanTracker.stopTraceMe();

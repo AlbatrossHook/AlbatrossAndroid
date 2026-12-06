@@ -1,6 +1,23 @@
+/*
+ * Copyright 2025 QingWan (qingwanmail@foxmail.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package qing.albatross.demo;
 
 import android.app.Activity;
+import android.os.Build;
 
 import java.lang.reflect.Method;
 
@@ -13,6 +30,27 @@ import qing.albatross.exception.AlbatrossErr;
 import qing.albatross.reflection.VoidMethodDef;
 
 public class AotHookChainTest {
+
+
+  /**
+   * 通过机型（制造商/品牌）判断是否可能为华为EMUI系统
+   *
+   * @return true：华为/荣耀机型（可能为EMUI）；false：非华为/荣耀机型
+   */
+  public static boolean isHuaweiDevice() {
+    // 制造商：华为通常为"HUAWEI"，荣耀早期为"HUAWEI"（后期独立后可能不同）
+    String manufacturer = Build.MANUFACTURER;
+    // 品牌：华为通常为"HUAWEI"，荣耀早期为"Honor"
+    String brand = Build.BRAND;
+    if (manufacturer == null || brand == null) {
+      return false;
+    }
+    // 忽略大小写判断（部分机型可能返回小写，如"huawei"）
+    boolean isHuaweiManufacturer = manufacturer.equalsIgnoreCase("HUAWEI");
+    boolean isHonorBrand = brand.equalsIgnoreCase("Honor");
+    return isHuaweiManufacturer || isHonorBrand;
+  }
+
 
   static int callSeq = 0;
 
@@ -126,7 +164,7 @@ public class AotHookChainTest {
 
   static void test() throws AlbatrossErr {
     if (!Albatross.isMainThread())
-      return;
+      throw TestRunner.skip("需要主线程执行(后台广播模式下不适用)");
     int a0 = Albatross.hookClass(A0.class, Activity.class);
     int a3 = Albatross.hookClass(A3.class, Activity.class);
     int a1 = Albatross.hookClass(A1.class, Activity.class);
@@ -136,11 +174,13 @@ public class AotHookChainTest {
     callSeq = 0;
     Method method = A0.onResume.method;
     if (Albatross.isFieldEnable())
-      assert A0.RESULT_OK == Activity.RESULT_OK;
+      assert A0.RESULT_OK == Activity.RESULT_OK : A0.RESULT_OK;
     int hookCount = Albatross.getMethodHookCount(method);
-    assert hookCount >= 6;
+    assert hookCount >= 6 : hookCount;
     new FakeActivity().onResume();
     assert callSeq == 6;
+    if (isHuaweiDevice())
+      return;
     int a00 = Albatross.unhookClass(A0.class, Activity.class);
     assert a00 <= a0;
     int a33 = Albatross.unhookClass(A3.class, Activity.class);

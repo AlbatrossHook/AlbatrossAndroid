@@ -1,6 +1,5 @@
 package qing.albatross.demo;
 
-import android.util.Log;
 
 import java.lang.reflect.Method;
 

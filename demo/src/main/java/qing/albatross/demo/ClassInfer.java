@@ -1,3 +1,19 @@
+/*
+ * Copyright 2025 QingWan (qingwanmail@foxmail.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package qing.albatross.demo;
 
 import android.app.Activity;
@@ -32,7 +48,6 @@ public class ClassInfer {
   static class AH {
     @FieldRef
     int i;
-
   }
 
   @TargetClass(A.class)
@@ -91,7 +106,6 @@ public class ClassInfer {
     assert activityThread.getClass() == ActivityThreadH.Class;
     Application app = ActivityThreadH.currentApplication();
     String targetPackage = app.getPackageName();
-
     if (Albatross.isFieldEnable()) {
       for (ActivityClientRecord record : activityThread.mActivities.values()) {
         assert targetPackage.equals(record.packageInfo.mPackageName);
@@ -104,8 +118,9 @@ public class ClassInfer {
       A a = A.create(i);
       int expect = i * 100 + 1 + i;
       if (a.i != expect) {
-        throw new RuntimeException("a.i:" + a.i + " expect:" + expect);
+        throw new RuntimeException("a.i:" + a.i + " expect:" + expect+" i:"+i);
       }
     }
   }
+
 }

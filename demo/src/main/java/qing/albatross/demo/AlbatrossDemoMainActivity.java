@@ -91,7 +91,7 @@ public class AlbatrossDemoMainActivity extends Activity {
         joined.append(className);
       }
       reportTestStatus("RUN_TEST list: " + joined, null);
-      /* 执行与上报在 TestSuiteRunner 里，与原生宿主(albatross_test --java)同一份实现。 */
+      /* 执行与上报在 TestSuiteRunner 里，与原生宿主(原生宿主)同一份实现。 */
       Runnable invocation = () -> TestSuiteRunner.runAll(classNames, getClassLoader());
       if (background) {
         new Thread(invocation, "AlbatrossDemoTest").start();
@@ -108,12 +108,15 @@ public class AlbatrossDemoMainActivity extends Activity {
   }
 
   private void reportTestStatus(String status, Throwable error) {
+    /* 走 TestRunner：协议行的 logcat tag 由它统一管理（APK 广播路径 =
+     * AlbatrossDemo；in-process 宿主会切到 AlbatrossDemoJava）。UI 行由 onCreate
+     * 里注册的 progressListener（appendUiLog）负责，这里不要再直接 append，
+     * 否则会重复一行。 */
     if (error == null) {
-      Log.i(TAG, status);
+      TestRunner.report(status);
     } else {
-      Log.e(TAG, status, error);
+      TestRunner.reportError(status, error);
     }
-    appendUiLog(status);
   }
 
 
@@ -133,8 +136,10 @@ public class AlbatrossDemoMainActivity extends Activity {
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     fixLayout();
-    registerRunTestReceiver();
+    /* 先装进度回调再注册广播：否则注册到回调之间的广播会丢 UI 行（reportTestStatus
+     * 现在只经 TestRunner.publish 的 progressListener 落 UI）。 */
     TestRunner.setProgressListener(this::appendUiLog);
+    registerRunTestReceiver();
   }
 
   private void registerRunTestReceiver() {

@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <application>
+        <!-- 测试用多进程载体：smoke 用 `am startservice` 拉起 "<pkg>:remote" 进程，验证
+             launch 的进程名过滤（正/负对照）。服务无逻辑、不返回 binder；exported 只为了让
+             adb shell 能显式启动它。 -->
+        <service
+            android:name="qing.albatross.demo.RemoteProcessService"
+            android:exported="true"
+            android:process=":remote" />
+    </application>
+
 </manifest>

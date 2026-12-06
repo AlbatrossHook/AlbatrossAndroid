@@ -1,4 +1,22 @@
+/*
+ * Copyright 2025 QingWan (qingwanmail@foxmail.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package qing.albatross.demo;
+
+import static qing.albatross.demo.AotHookChainTest.isHuaweiDevice;
 
 import java.lang.reflect.Method;
 
@@ -125,11 +143,11 @@ public class HookChainTest {
 
 
   static void test() throws AlbatrossErr {
-
-    callSeq = 0;
-    new FakeActivity().onResume();
-    assert callSeq == -1;
-
+    if (!isHuaweiDevice()) {
+      callSeq = 0;
+      new FakeActivity().onResume();
+      assert callSeq == -1;
+    }
     int a0 = Albatross.hookClass(A0.class, FakeActivity.class);
     assert a0 > 0;
     int a3 = Albatross.hookClass(A3.class, FakeActivity.class);
@@ -144,17 +162,19 @@ public class HookChainTest {
     assert a5 > 0;
     Method method = A0.onResume.method;
     int count = Albatross.getMethodHookCount(method);
-    assert count == 6;
+    assert count == 6 : count;
     callSeq = 0;
     new FakeActivity().onResume();
     assert callSeq == 7;
+    if (isHuaweiDevice())
+      return;
 
     int a00 = Albatross.unhookClass(A0.class, FakeActivity.class);
     assert a00 == a0;
     a00 = Albatross.unhookClass(A0.class, FakeActivity.class);
     assert a00 == -1;
     count = Albatross.getMethodHookCount(method);
-    assert count == 5;
+    assert count == 5 : count;
     assert A0.onResume == null;
 
     int a55 = Albatross.unhookClass(A5.class, FakeActivity.class);

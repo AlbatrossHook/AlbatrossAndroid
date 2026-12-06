@@ -14,9 +14,10 @@ import qing.albatross.core.Albatross;
 /**
  * 测试类展开与逐类执行：APK 广播运行器（{@link AlbatrossDemoMainActivity}）与
  * 原生宿主（{@link JavaTestRunner}）共用的一份实现，保证两条链路的
- * RUN_TEST 上报行完全一致（run_apk_tests.sh / run_java_tests.sh 都按它解析）。
+ * RUN_TEST 上报行完全一致（APK 测试链路 / java 测试宿主 都按它解析）。
  *
- * <p>上报统一走 {@link TestRunner}（tag AlbatrossDemo；原生宿主再镜像到 stdout）。
+ * <p>上报统一走 {@link TestRunner}（APK 广播路径 tag AlbatrossDemo；原生宿主路径切到
+ * AlbatrossDemoJava 并镜像到 stdout，两条链路并发时 logcat 不串台）。
  */
 public final class TestSuiteRunner {
 
@@ -197,13 +198,23 @@ public final class TestSuiteRunner {
     }
   }
 
-  /** 类级失败摘要: 失败用例相对类名列出, 最多 3 个。 */
+  /**
+   * 类级失败摘要里最多**列出**的失败步骤数（超出时末尾用 " 等" 收尾）。
+   *
+   * <p>前缀里的 N 始终是**失败总数**，不是列出数。上限从 3 提到 8 是为了让矩阵的
+   * known 判据（按类聚合失败步骤的 known 判据）
+   * 在常见失败规模下能看到**全部**步骤：带 " 等" 的行只列了 N 的子集，矩阵按
+   * "不能证明全部已知 ⇒ new"（宁可红也不假绿）处理，只有失败数 >8 才会命中。
+   */
+  private static final int FAILURE_DETAIL_MAX_LISTED_STEPS = 8;
+
+  /** 类级失败摘要: 失败用例相对类名列出, 最多 {@link #FAILURE_DETAIL_MAX_LISTED_STEPS} 个。 */
   public static String failureDetail(String className, TestRunner.ClassResult result) {
     StringBuilder detail = new StringBuilder();
     detail.append(result.failedCases.size()).append(" 个步骤失败: ");
     int shown = 0;
     for (String path : result.failedCases) {
-      if (shown == 3) {
+      if (shown == FAILURE_DETAIL_MAX_LISTED_STEPS) {
         detail.append(" 等");
         break;
       }

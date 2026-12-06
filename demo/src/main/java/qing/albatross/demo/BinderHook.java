@@ -1,3 +1,19 @@
+/*
+ * Copyright 2025 QingWan (qingwanmail@foxmail.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package qing.albatross.demo;
 
 import android.content.Intent;
@@ -27,7 +43,6 @@ public class BinderHook {
 
     @MethodHookBackup
     private ParceledListSlice<ResolveInfo> queryIntentActivities(Intent intent, String resolvedType, long flags, int userId) {
-
       ParceledListSlice<ResolveInfo> res = queryIntentActivities(intent, resolvedType, flags, userId);
       count = res.mList.size();
       return res;
@@ -37,6 +52,7 @@ public class BinderHook {
     private ParceledListSlice<ResolveInfo> queryIntentActivities(Intent intent, String resolvedType, int flags, int userId) {
       ParceledListSlice<ResolveInfo> res = queryIntentActivities(intent, resolvedType, flags, userId);
       count = res.mList.size();
+      Albatross.log("queryIntentActivities: " + res.mList.size());
       return res;
     }
   }
@@ -48,6 +64,7 @@ public class BinderHook {
   }
 
   public static void test(boolean hook) throws AlbatrossErr {
+    Albatross.log("start binderHook test");
     if (!Albatross.isFieldEnable())
       return;
     PackageManager packageManager = Albatross.currentApplication().getPackageManager();
@@ -58,6 +75,10 @@ public class BinderHook {
     Intent resolveIntent = new Intent(Intent.ACTION_MAIN, null);
     resolveIntent.addCategory(Intent.CATEGORY_LAUNCHER);
     List<ResolveInfo> res = packageManager.queryIntentActivities(resolveIntent, 0);
-    assert res.size() == IPackageManager.count;
+    if (res.size() != IPackageManager.count) {
+      Albatross.log("binderHook test failed: " + res.size() + " != " + IPackageManager.count);
+      assert res.size() == IPackageManager.count;
+    }
+    Albatross.log("end binderHook test");
   }
 }

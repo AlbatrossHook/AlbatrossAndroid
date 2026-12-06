@@ -34,13 +34,14 @@ public class NativeBackupTest {
 
   public static void test() {
     if (Albatross.currentApplication() == null) {
-      // 原生宿主(albatross_test --java)没有 Application, getDataDir() 不可用
+      // 原生宿主(原生宿主)没有 Application, getDataDir() 不可用
       throw TestRunner.skip("需要 Application 上下文(原生宿主/无 Activity 环境)");
     }
     TestRunner.run("roundTripDirect", NativeBackupTest::testRoundTripDirect);
     TestRunner.run("backupPureFunctions", NativeBackupTest::testBackupPureFunctions);
     TestRunner.run("backupFileIoBytes", NativeBackupTest::testBackupFileIoBytes);
     TestRunner.run("backupFileIoString", NativeBackupTest::testBackupFileIoString);
+    TestRunner.run("backupHotCallSite", NativeBackupTest::testBackupHotCallSite);
   }
 
   /** 层 0: 自己的 so 直接完成文件往返, 结果必须与预期一致。 */
@@ -127,6 +128,31 @@ public class NativeBackupTest {
       Libc.close(fd);
     }
     Albatross.log("layer2 backup file io bytes ok");
+  }
+
+  /**
+   * 层 4: 热点调用点。同一处循环反复调 backup 跳板，跨过 ART 的 JIT 编译阈值（默认
+   * 10000）后调用方从解释器/`art_quick_invoke_stub` 变成**编译代码直调**：i386 上前三个
+   * 参数槽只在 ECX/EDX/EBX，栈上没有镜像，按栈读参数的实现会从这里开始读成 0
+   * 。
+   * 循环次数是按“必须跨过阈值”定的，别为了跑得快把它调小——调小就退化成普通编组用例。
+   */
+  static void testBackupHotCallSite() {
+    final int rounds = 40000;
+    String probe = "hot-loop";
+    int lastValue = 0;
+    for (int i = 1; i <= rounds; i++) {
+      int v = ((i - 1) & 0x3ff) + 1;
+      int got = LibcPure.abs(-v);
+      check(got == v, "hot abs(-" + v + ") -> " + got + " at round " + i);
+      if ((i & 0xff) == 0) {
+        long len = LibcPure.strlen(probe);
+        check(len == probe.length(), "hot strlen -> " + len + " at round " + i);
+      }
+      lastValue = got;
+    }
+    check(lastValue > 0, "hot loop last value: " + lastValue);
+    Albatross.log("layer4 backup hot call site ok: " + rounds + " rounds");
   }
 
   /** 层 3: 字符串写入与读回(含 NewStringUTF 路径, 即原用例崩溃点)。 */

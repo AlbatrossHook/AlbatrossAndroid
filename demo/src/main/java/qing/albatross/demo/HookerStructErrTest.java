@@ -8,6 +8,7 @@ import qing.albatross.exception.AlbatrossErr;
 import qing.albatross.exception.NotNativeBackupErr;
 import qing.albatross.exception.RedundantFieldErr;
 import qing.albatross.exception.RedundantMethodErr;
+import qing.albatross.exception.RepetitiveBackupErr;
 import qing.albatross.exception.VirtualCallBackupErr;
 
 public class HookerStructErrTest {
@@ -54,6 +55,18 @@ public class HookerStructErrTest {
     }
   }
 
+  @TargetClass(A.class)
+  static class AH6 {
+
+    @MethodBackup
+    private native int demo$Backup();
+
+    @MethodHookBackup
+    public int demo() {
+      return demo();
+    }
+  }
+
 
   static void test(boolean hook) {
     if (!hook)
@@ -91,6 +104,12 @@ public class HookerStructErrTest {
       throw new RuntimeException("should not reach there");
     } catch (AlbatrossErr e) {
       assert e instanceof VirtualCallBackupErr;
+    }
+    try {
+      Albatross.hookClass(AH6.class);
+      throw new RuntimeException("should not reach there");
+    } catch (AlbatrossErr e) {
+      assert e instanceof RepetitiveBackupErr;
     }
   }
 

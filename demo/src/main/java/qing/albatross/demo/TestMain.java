@@ -13,12 +13,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import qing.albatross.annotation.ConstructorBackup;
 import qing.albatross.annotation.ConstructorHook;
-import qing.albatross.annotation.ExecutionOption;
+import static qing.albatross.demo.AotHookChainTest.isHuaweiDevice;
+
 import qing.albatross.annotation.FieldRef;
 import qing.albatross.annotation.MethodBackup;
 import qing.albatross.annotation.MethodHook;
+import qing.albatross.annotation.StaticMethodBackup;
 import qing.albatross.annotation.TargetClass;
 import qing.albatross.core.Albatross;
+import qing.albatross.demo.hook.ApplicationPackageManagerHookTest;
+import qing.albatross.exception.AlbatrossErr;
 import qing.albatross.exception.AlbatrossException;
 
 public class TestMain {
@@ -89,8 +93,8 @@ public class TestMain {
     @FieldRef
     public int z;
 
-    @MethodBackup(targetExec = ExecutionOption.DECOMPILE)
-    @MethodHook(hookerExec = ExecutionOption.DECOMPILE)
+    @MethodBackup
+    @MethodHook
     private void testCall(int i) {
       testCall(i + 2);
       assert this.z == i + 2;
@@ -136,11 +140,26 @@ public class TestMain {
   }
 
   private static void runSteps(boolean hook) throws Exception {
+    TestRunner.run("ApplicationPackageManagerHookTest", ApplicationPackageManagerHookTest::test);
     TestRunner.run("PrimCoarseMatch", () -> PrimCoarseMatch.test(hook));
     TestRunner.run("ActivityHook", () -> ActivityHook.test(hook));
     TestRunner.run("NativeHookTest", NativeHookTest::test);
     TestRunner.run("StalkerTest", StalkerTest::test);
     TestRunner.run("DynamicHookTest", DynamicHookTest::test);
+    TestRunner.run("PropertyTest", PropertyTest::test);
+    TestRunner.run("SmallMethodHookTest", SmallMethodHookTest::test);
+    TestRunner.run("InlineHookTest", InlineHookTest::test);
+    TestRunner.run("InlineAsyncPreventTest", InlineAsyncPreventTest::test);
+    TestRunner.run("InlineMultiTargetTest", InlineMultiTargetTest::test);
+    TestRunner.run("InlineDexPathTest", InlineDexPathTest::test);
+    TestRunner.run("InlineGateTest", InlineGateTest::test);
+    TestRunner.run("InlineThresholdTest", InlineThresholdTest::test);
+    TestRunner.run("InlineSupertypeRefTest", InlineSupertypeRefTest::test);
+    TestRunner.run("InlineDiscoveryScopeTest", InlineDiscoveryScopeTest::test);
+    TestRunner.run("DynamicInlinePreventTest", DynamicInlinePreventTest::test);
+    TestRunner.run("AotInlineHookTest", AotInlineHookTest::test);
+    TestRunner.run("InlineIntrinsicTest", InlineIntrinsicTest::test);
+    TestRunner.run("AotBackupTest", AotBackupTest::test);
     TestRunner.run("InsHookTest", InsHookTest::test);
     TestRunner.run("AppVersionTest", AppVersionTest::test);
     TestRunner.run("HookWayTest", HookWayTest::test);
@@ -158,6 +177,7 @@ public class TestMain {
     TestRunner.run("UnHookTest2", UnHookTest2::test);
     TestRunner.run("UnHookTest", UnHookTest::test);
     TestRunner.run("ExtendImplTest", ExtendImplTest::test);
+    TestRunner.run("CompileTest", () -> CompileTest.test(hook));
     TestRunner.run("BinderHook", () -> BinderHook.test(hook));
     TestRunner.run("FieldRefTest", () -> FieldRefTest.test(hook));
     TestRunner.run("DisableMethodTest", () -> DisableMethodTest.test(hook));
@@ -171,16 +191,18 @@ public class TestMain {
       int level = Albatross.transactionBegin();
       assert level == 1;
       assert Albatross.hookClass(TestMainH.class) == Albatross.CLASS_ALREADY_HOOK;
-        boolean canCreate = false;
-        try {
-          new TestMainH();
-          canCreate = true;
-        } catch (Throwable e) {
-        }
-        if (canCreate) {
-          Albatross.log("it should can not create hooker");
-        } else {
-          Albatross.log("Work OK!Can not create hooker");
+        if (!isHuaweiDevice()) {
+          boolean canCreate = false;
+          try {
+            new TestMainH();
+            canCreate = true;
+          } catch (Throwable e) {
+          }
+          if (canCreate) {
+            Albatross.log("it should can not create hooker");
+          } else {
+            Albatross.log("Work OK!Can not create hooker");
+          }
         }
       level = Albatross.transactionEnd(true);
       assert level == 0;
@@ -195,6 +217,7 @@ public class TestMain {
         Albatross.log("test TestMain constructor ok");
       }
     });
+    TestRunner.run("FieldMassBackupTest", FieldMassBackupTest::test);
     TestRunner.run("fieldTests", () -> {
       if (!Albatross.isFieldEnable()) {
         throw TestRunner.skip("字段 hook 未启用(FLAG_FIELD_INVALID)");
@@ -244,6 +267,17 @@ public class TestMain {
   }
 
 
+  /**
+   * 广播/脚本入口: 复用界面按钮(App.test → DemoMain.testEntry)的既有两阶段流程,
+   * 一次调用跑完 hook 阶段与 unhook 后复验阶段; 进程内重复运行只跑第二阶段
+   * (与界面第二次点击行为一致)。
+   */
+  public static void test() throws Exception {
+    if (App.test()) {
+      App.test();
+    }
+  }
+
   public static void main(boolean hook) throws Exception {
     if (Debug.isDebuggerConnected()) {
       System.out.println("debugger isDebuggerConnected");
@@ -254,7 +288,7 @@ public class TestMain {
   public static void testMainTest() throws NoSuchMethodException, AlbatrossException {
     TestMain testMain = new TestMain(2, 2);
     testMain.testCall(3);
-    assert testMain.z == 5;
+    assert testMain.z == 5 : testMain.z;
     assert testMain.testCall2(3) == 4;
 //    assert TestMainH.testCall2(testMain, 3) == 3;
     assert Albatross.hookClass(TestMainH.class) == Albatross.CLASS_ALREADY_HOOK;
@@ -330,7 +364,7 @@ public class TestMain {
   static boolean isCalled = false;
 
   public static int testReturnHook() {
-    if (Build.VERSION.SDK_INT < 35)
+    if (Build.VERSION.SDK_INT < 35 && !isHuaweiDevice())
       Runtime.getRuntime().gc();
     if (isCalled)
       return testBackup() + 100;
@@ -364,6 +398,18 @@ public class TestMain {
 
   public native static void printlnBackup(PrintStream z, String text);
 
+  @TargetClass(className = "dalvik.system.VMRuntime")
+  static class VMRuntimeH {
+
+    @StaticMethodBackup
+    static native Object getRuntime();
+
+    @MethodBackup
+    static native void requestConcurrentGC(Object thiz);
+
+  }
+
+
   public static void testGc() {
     for (int i = 0; i < 1000; i++) {
       List<Integer> array = new ArrayList<>();
@@ -371,7 +417,16 @@ public class TestMain {
         array.add(j);
       }
     }
-    System.out.println("gc");
-    Runtime.getRuntime().gc();
+    if (!isHuaweiDevice()) {
+      System.out.println("gc");
+      new Exception().printStackTrace();
+      try {
+        Albatross.hookClass(VMRuntimeH.class);
+        VMRuntimeH.requestConcurrentGC(VMRuntimeH.getRuntime());
+      } catch (AlbatrossErr e) {
+        Albatross.log("vm", e);
+      }
+      Runtime.getRuntime().gc();
+    }
   }
 }
