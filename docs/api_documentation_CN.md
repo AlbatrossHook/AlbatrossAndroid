@@ -229,10 +229,26 @@ public static native int getMethodHookCount(Member method);
 ```java
 public static native void decompileAll();                                    // 反编译所有方法
 public static native boolean decompileMethod(Member method, boolean allowInline);
-public static boolean addDecompileMethod(Member target, Member hook, int dexPc);
-public static boolean preventMethodInlining(Member method);
+public static boolean addDecompileMethod(Member caller, Member target, int depth);
+public static int[] preventMethodInlining(Member target);                     // 返回 {发现数, 入队数}
+public static int getInlineMaxCodeUnits();
+public static void setInlinePreventScope(int scope);                          // INLINE_PREVENT_SCOPE_FULL / _LOADED_ONLY
+public static int getMethodEntryKind(Member method);                          // ENTRY_INTERPRETER / ENTRY_AOT / ENTRY_JIT / ...
+public static int getJitInlineGate();                                         // 编译期内联门槛的符号解析位图
+public static void setInlinePreventAsync(boolean async);                       // 调用方发现改为后台线程执行
+public static boolean isInlinePreventAsync();
+public static void flushInlinePrevent();                                       // 等异步发现队列排空
+public static int[] getInlinePreventStats();                                   // {cookieOk, cookieUnavailable, indexBuilt, indexQueries}
+public static void setForceNoDexCookie(boolean force);                         // 测试/诊断：强制走逐类枚举回退路径
+public static boolean isFrameworkAot();                                       // 框架自身是否被 AOT 编译（embedded + pm compile）
 ```
-**功能**: 反编译与防止内联
+**功能**: 反编译与防止内联。装钩时框架会自动找出"可能已经把目标方法内联进去"的调用方，把它们反编译回解释器 —— 已经写进 AOT/JIT 代码里的内联副本只能这样消除（ART 的 Deoptimize 只改目标方法自己的入口）。阈值默认 32（等于 ART 编译器的内联上限），设 0 可关闭该行为；`setInlinePreventScope(INLINE_PREVENT_SCOPE_LOADED_ONLY)` 只扫已加载的类（更快，但会漏掉还没加载的调用方）。`getMethodEntryKind` / `getJitInlineGate` 用于自检方法当前入口种类与编译期内联门槛是否装上了。
+
+**异步发现**：`setInlinePreventAsync(true)` 后，"找出可能内联了目标的调用方并反编译"改在后台线程做，装钩调用立即返回 —— 装钩本身仍然同步生效（入口已换、未来的内联已被挡住），异步补的只是撤销**装钩前已存在**的内联副本，因此有一个"副本还活着"的窗口；需要确定性时调用 `flushInlinePrevent()` 等队列排空。大 app 上 launch/attach 期间装几十个钩时建议开启（否则调用方发现会把初始化 RPC 拖超时）。
+
+**诊断**：`getInlinePreventStats()` 返回 `{cookieOk, cookieUnavailable, indexBuilt, indexQueries}`。`cookieUnavailable` 应恒为 0（Android 10+）；不为 0 说明 dex cookie 解析退化、发现走了"逐类枚举"的慢路径。`setForceNoDexCookie(true)` 只用于测试，强制走那条回退路径。
+
+**`isFrameworkAot()`**：为 true 表示框架自己的类被 AOT 编译了（把框架打进 APK 再 `pm compile` 的形态）。镜像类（`@FieldRef`）的字段偏移是初始化时改写的，AOT 代码里的字段访问偏移在编译期就固定了，运行期改写无效 ⇒ 这类形态下依赖镜像字段的功能（含调用方发现）不可用；正常注入的 agent dex 不会 AOT，恒为 false。依赖镜像字段的回归用例应据此 skip。
 
 ### `disableCompileBackupCall`
 ```java
@@ -254,7 +270,7 @@ public static boolean backupField(Field target, Field backup) throws FieldExcept
 ```java
 public static boolean isFieldEnable();
 ```
-**功能**: 检查字段Hook是否启用（Android ≤7.1默认禁用）
+**功能**: 检查字段Hook是否启用（最低支持 Android 8.0 / API 26，默认启用；可通过 `disableFieldBackup()` 关闭）
 
 ### 字段备份控制
 ```java
@@ -536,6 +552,26 @@ libc 常用函数（`open`、`read`、`write`、`close`、`malloc`、`free` 等�
 
 ---
 
+## 4.1.0 新增内容
+
+- **零 ClassLoader 装载（Route A）**
+  - `static int Albatross.definePluginDex(String dexPath)`：把 dex 里的类按依赖拓扑序 define 进既有 loader。返回 `0` 成功、`1` 同内容已定义、`2` 内容变了须重启进程、`<0` 失败。
+  - `static String[] Albatross.getDefinedDexClassNames(String dexPath)`：该 dex 已 define 的类名（点分），未登记返回 null。
+  - `static void Albatross.unloadClasses(Collection<Class<?>>)`：按类卸钩（零 loader 下不能按 loader 卸）；卸钩成功会清 native CLASS_HOOK 标志，插件 reload 可复用同一 Class。
+  - `static String Albatross.classLoaderCensus()`：每行 `tag|class|identityHash|toString`，用于确认没有 `InMemoryDexClassLoader`、agent 与 app 不是同一个 loader 实例。
+- **内联防护**
+  - `static void Albatross.runWithAsyncInlinePrevent(Runnable)`：在当前线程强制走异步调用方发现（返回后恢复）；用于插件生命周期回调等"装钩必须快"的路径。
+  - 调用方发现增加去重：同一 callee 在一次发现里只展开一次（菱形/环不再指数展开）。
+- **动态 Hook**：`hookMethod` 并发安全；句柄被并发卸载时条件摘除死条目并重装，`IllegalStateException` 不再逃逸（返回活句柄或 null）。
+- **身份投影**
+  - `static void Albatross.setCurrentProcessNameOverride(String)`：投影 `Process.myProcessName()`（API 33+）与 `ActivityThread.currentProcessName()`；null/空 = 回退宿主。
+  - `setCurrentApplicationOverride` / `setCurrentPackageNameOverride` / `clearIdentityOverride`：三路 override 一起清。
+  - `static String peekProcessNameOverride()` / `static Application peekApplicationOverride()`：host 单测读取（生产代码不要用）。
+- **命名空间派生**：`frameworkPackage()`、`frameworkPrefix()`、`corePrefix()`（按 `Albatross` 运行时类名反推，改名构建下用于栈帧过滤/白名单）。
+- **Native/Stalker**：`AlbNative.stalkerConfigureWindow(timeoutMs, maxEvents)`；`Stalker.tryFollowThread` 先写窗口配置后校验 tid（失败不复活已停窗口）。
+- **RPC 契约**：客户端非 `@Broadcast` RPC 方法、服务端 `@Broadcast` 实现都必须声明 `native`（否则 `registerApi`/`registerMethod` 抛异常）。
+- **注解**：`@FuncReplace` / `@FuncBeforeCall` / `@FuncAfterCall`、`@TargetLibrary.pendingHook`、`CallWay.NO_JIT`；`@StaticMethodBackup.targetExec` 默认 `DO_NOTHING`；`@ArgumentType`/`@ArgumentTypeName` 的 `className`/`targetClass` 生效。
+
 ## 4.0.0 新增内容
 
 本文档覆盖核心 API。4.0.0 新增：
@@ -638,8 +674,8 @@ AlbNative.hookNative(LiblogH.class, "log");
 
 ## 重要说明
 
-1. **字段Hook限制**:
-   - Android ≤7.1默认禁用
+1. **版本要求**:
+   - 最低支持 Android 8.0（API 26），API < 26 运行期主动拒载；字段备份在 Android 8.0+ 默认启用
 
 2. **编译策略**:
    - 调试模式: 无优化,保持原有的执行方式

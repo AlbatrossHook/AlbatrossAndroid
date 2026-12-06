@@ -4,7 +4,7 @@
 ----------------
 
 ## 概述
-**Albatross Android** 是一款专为安卓系统（Android 7.0+，API 24+；4.0.0 已在 Android 17 / API 37 及 16KB 页设备上验证）设计的高性能、低影响的Hook与反射框架。
+**Albatross Android** 是一款专为安卓系统（Android 8.0+，API 26+；已在 Android 8.0–17 / API 26–37 及 16KB 页设备上验证）设计的高性能、低影响的Hook与反射框架。
 
 该框架通过**Hooker类（镜像类**实现方法Hook/字段访问，这些类以声明方式描述目标。系统自动推断目标方法/字段，并允许与Hook的类进行无缝交互。与传统基于反射的方法不同，它在保持安全性和兼容性的同时，消除了反射和构建参数，校验等额外开销。
 
@@ -34,18 +34,18 @@ Albatross 遵循以下设计目标：
 - **代码追踪**：`Stalker` 提供指令级追踪，支持 CALL/RET/EXEC/BLOCK/COMPILE 事件、transformer 与寄存器级 callout。
 - **Java 方法追踪**：`ocean` 模块（`OceanTracker`/`OceanSinker`）追踪方法调用、返回与字段读写，内置 keyword/string/default sinker。
 - **异步 RPC**：`@AsyncRpc` 把耗时 RPC 方法放到工作线程，不占用 agent 的 epoll 循环。
+- **零 ClassLoader 装载**：`Albatross.definePluginDex` 把 agent/插件类 define 进既有 loader（不新建 `InMemoryDexClassLoader`、不改 `dexElements`）；`classLoaderCensus()` 可核对结果。
+- **身份投影**：`setCurrentApplicationOverride` / `setCurrentPackageNameOverride` / `setCurrentProcessNameOverride`，不改 `/proc`、不碰 AMS 归属。
+- **命名空间感知**：`frameworkPackage()` / `frameworkPrefix()` / `corePrefix()` 按运行时类名反推真实包名，改名构建下栈帧过滤与白名单不失效。
 - **16KB 页支持**：native 库按 Android 15+ 16KB 页设备对齐。
 - **功能强大**：既可用作Hook库，也可以作为反射替代方案（零反射开销)。
 - **易于开发**：构建镜像类和自动推导简化了复杂的Hook逻辑
 
 ### 平台支持
 - **安卓版本**：
-  - 4.0.0 已验证：API 29、30、34、35、37（x86、x86_64、arm64，含 16KB 页设备）；API 24-28 使用同一兼容路径
-  - 全面支持：API 26-37（8.0-17）
-  - 指令Hook：API 24-37（7.0-17）
-  - 字段访问：API 26-37（8.0-17），8.0以下因Dex优化限制，字段访问被禁用。
-  - 方法Hook：API 24-37（7.0-17）
-  - ❌ 不支持：API 23 及以下（6.0 Marshmallow 及更早版本）
+  - 全面支持：**Android 8.0–17（API 26–37）**（已验证 API 26、28、29、31、33、34、35、36、37，覆盖 x86、x86_64、arm64 及 16KB 页设备）
+  - 指令Hook / 方法Hook / 字段访问：API 26–37（8.0–17）
+  - ❌ 不支持：API 25 及以下（Android 7.1 及更早版本；运行期主动拒载）
   - 集成: 需要保证目标应用进程没有Lsposed环境,使用frida注入需要清除掉frida的java环境
 - **架构**：x86、x86_64、ARM、ARM64
 
@@ -94,6 +94,16 @@ Java 方法追踪模块（`qing.albatross.tracker`）：`OceanTracker`、`OceanS
 
 ### `app32`
 32 位演示应用（applicationId `qing.albatross.demo32`）。
+
+## 4.1.0 新增内容
+
+- **零 ClassLoader 装载**：`definePluginDex` / `getDefinedDexClassNames` / `unloadClasses` / `classLoaderCensus`，不新建 `DexClassLoader`。
+- **身份投影**：进程名、Application、包名三路 override，惰性装钩、fail-open。
+- **命名空间感知**：`frameworkPackage()` / `frameworkPrefix()` / `corePrefix()`，改名构建同样可用。
+- **内联防护与动态 Hook 健壮性**：调用方发现去重、线程级异步防护、动态 hook 死句柄重试。
+- **Native 注解**：`@FuncReplace` / `@FuncBeforeCall` / `@FuncAfterCall`、`@TargetLibrary(pendingHook = true)`、`CallWay.NO_JIT`。
+- **RPC 契约**：RPC 方法必须声明 `native`，避免 AOT/JIT 内联静默绕过 stub。
+- **新增回归**：代理/GC 竞态、GC 根帧、RPC 压测、进程名投影。
 
 ## 4.0.0 新增内容
 

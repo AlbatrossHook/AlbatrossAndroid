@@ -1,3 +1,31 @@
+version 4.1.0
+
+中文：
+- 新增零 ClassLoader 装载（Route A）：`Albatross.definePluginDex` 把 agent/插件类按依赖拓扑序 define 进既有 loader，不新建 ClassLoader、不改 dexElements；`getDefinedDexClassNames` 取该 dex 的类清单；`unloadClasses` 按类卸钩（卸钩成功后清 native CLASS_HOOK 标志，插件 reload 可复用同一 Class）；`classLoaderCensus` 输出 `tag|class|identityHash|toString` 供验收
+- 内联防护：调用方发现增加 `expanded` 去重（菱形/环不再指数展开），新增线程级 `runWithAsyncInlinePrevent`；拿不到 app loader 时跳过调用方发现并只记一次日志
+- 动态 Hook：`hookMethod` 并发安全（句柄被并发卸载时条件摘除死条目并重装，`IllegalStateException` 不再逃逸）；`MethodCallHook` 槽改由 `registerMethodNative` 注册，删除 `DynMethodStubs`/`DynStaticMethodStubs`
+- 新增身份投影：`setCurrentProcessNameOverride`、`clearIdentityOverride`、`peekProcessNameOverride`/`peekApplicationOverride`；投影 `Process.myProcessName()`（API 33+）与 `ActivityThread.currentProcessName()/currentApplication()`，惰性装钩、fail-open
+- 新增命名空间派生 API：`frameworkPackage()`/`frameworkPrefix()`/`corePrefix()`，从 `Albatross` 运行时类名反推，改名构建下栈帧过滤/白名单不再失效
+- 注解：新增 `@FuncReplace`/`@FuncBeforeCall`/`@FuncAfterCall`；`@TargetLibrary.pendingHook`；`CallWay.NO_JIT`；`@StaticMethodBackup.targetExec` 默认改为 `DO_NOTHING`
+- `@ArgumentType`/`@ArgumentTypeName` 的 `className`/`targetClass` 生效（可覆盖声明类）；`StaticVoidMethodDef.invoke` 在 receiver 为 null 时真正执行静态方法
+- Native/Stalker：新增 `stalkerConfigureWindow`；`Stalker.tryFollowThread` 改为先写窗口配置、后校验 tid（失败不复活已停窗口）；Stalker 投递线程不再设置可识别线程名
+- RPC：客户端非 `@Broadcast` RPC 方法必须声明 native，服务端 `@Broadcast` 实现必须声明 native（方法体可能被 AOT/JIT 内联绕过 stub，静默不发/不触发）
+- ocean：白名单前缀由 `frameworkPrefix()` 派生；`DefaultSinker` 缩进按 128 层限幅（畸形 depth 不再卡死被追踪线程）
+- 新增回归用例：DynamicHookProxyTest、HookDeoptGcRaceTest、HookFrameGcTest、HookReflectGcTest、ProcessNameProjectionTest、ProxyBridgeTraceTest、RpcTest、RpcGcStallTest、RpcInstanceLifecycleStressTest；core 增加 JVM 单测（身份投影状态机与 hooker 契约）
+
+English:
+- Add zero-ClassLoader loading (Route A): `Albatross.definePluginDex` defines agent/plugin classes into an existing loader in dependency order without creating a ClassLoader or touching dexElements; `getDefinedDexClassNames` returns the class list for a defined dex; `unloadClasses` unhooks per class (and clears the native CLASS_HOOK flag so a plugin reload can reuse the same Class); `classLoaderCensus` reports `tag|class|identityHash|toString` for verification
+- Inline prevention: caller discovery de-duplicates expanded members (diamonds/cycles no longer expand exponentially); add thread-scoped `runWithAsyncInlinePrevent`; skip caller discovery with a single log line when the app loader is unavailable
+- Dynamic hooks: `hookMethod` is concurrency-safe (a concurrently unhooked handle is conditionally removed and the install retried; `IllegalStateException` no longer escapes); the `MethodCallHook` slot is registered by `registerMethodNative`, removing `DynMethodStubs`/`DynStaticMethodStubs`
+- Add identity projection: `setCurrentProcessNameOverride`, `clearIdentityOverride`, `peekProcessNameOverride`/`peekApplicationOverride`; projects `Process.myProcessName()` (API 33+) and `ActivityThread.currentProcessName()/currentApplication()`, lazily installed and fail-open
+- Add namespace-derived helpers: `frameworkPackage()`/`frameworkPrefix()`/`corePrefix()`, derived from the runtime class name of `Albatross`, so stack filtering/whitelists keep working in renamed builds
+- Annotations: add `@FuncReplace`/`@FuncBeforeCall`/`@FuncAfterCall`; `@TargetLibrary.pendingHook`; `CallWay.NO_JIT`; `@StaticMethodBackup.targetExec` now defaults to `DO_NOTHING`
+- `@ArgumentType`/`@ArgumentTypeName` honor `className`/`targetClass` (declaring class override); `StaticVoidMethodDef.invoke` really invokes the static method when receiver is null
+- Native/Stalker: add `stalkerConfigureWindow`; `Stalker.tryFollowThread` writes the window config before validating the tid (a failed follow no longer revives a stopped window); the Stalker delivery thread no longer uses an identifiable name
+- RPC: client RPC methods that are not `@Broadcast` must be declared native, and server `@Broadcast` implementations must be declared native (a Java body can be inlined by AOT/JIT and silently bypass the stub)
+- ocean: whitelist prefix comes from `frameworkPrefix()`; `DefaultSinker` caps indentation at 128 levels (malformed depth can no longer stall the traced thread)
+- New regression tests: DynamicHookProxyTest, HookDeoptGcRaceTest, HookFrameGcTest, HookReflectGcTest, ProcessNameProjectionTest, ProxyBridgeTraceTest, RpcTest, RpcGcStallTest, RpcInstanceLifecycleStressTest; core adds JVM unit tests (identity projection state machine and hooker contracts)
+
 version 4.0.0
 
 中文：

@@ -87,6 +87,16 @@ Use `@FieldRef` to access fields of the target class from the hooker.
 | `required()`     | `boolean`       | If true, an error is thrown if the field is not found |
 | `option()`       | `int`           | Resolves  option (e.g., `DefOption.VIRTUAL`)  |
 
+**Writing target fields, including `final` ones.** After `hookClass()` the hooker field is an alias of the
+target field, and writes go straight to the target instance/static storage. Target `final` fields are
+writable: when binding, the framework strips `ACC_FINAL` from the *hooker* field only (the target class
+is untouched), so a write from any class works on every Android version. Do not verify a write with a
+direct Java read of the target field — javac inlines `final` fields initialized with constant
+expressions as compile-time constants (instance finals included), so the read can show the old value
+while the write actually landed. Read back through the hooker field, `java.lang.reflect.Field.get`, or
+`FieldDef`. In the embedded + AOT form, use `FieldDef` for reads/writes instead (the runtime-rewritten
+offset is invisible to AOT-compiled code).
+
 ---
 
 
@@ -217,6 +227,29 @@ class ApiHooker {
   }
 }
 ```
+
+### `@FuncReplace` / `@FuncBeforeCall` / `@FuncAfterCall` (4.1.0)
+
+These three annotations declare native callback slots (recognized by `AlbNative.hookNative`; the
+current version recognizes them and logs `not implemented yet`, callback semantics are not enabled yet):
+
+- `@FuncReplace` — replace the target function entirely.
+- `@FuncBeforeCall` — run before the target body, then continue with the original function.
+- `@FuncAfterCall` — run after the target returns; may read/override the return value.
+
+```java
+@TargetLibrary("api")
+class ApiSlots {
+  @FuncReplace
+  static int getInt(int v) { ... }
+
+  @FuncBeforeCall("native_init")
+  static void beforeInit() { ... }
+}
+```
+
+`@TargetLibrary(pendingHook = true)` (4.1.0) registers a hook before the target library is loaded
+and installs it once the library appears.
 
 ### `@Word64`
 On 32-bit platforms, `long` arguments/returns are handled as a single word by default. Mark a parameter or method with `@Word64` to force 64-bit handling.

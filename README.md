@@ -4,7 +4,7 @@
 ----------------
 
 ## Overview
-**Albatross Android** is a high-performance, low-impact hooking and reflection framework designed for Android systems (Android 7.0+, API 24+; the 4.0.0 release is tested through Android 17 / API 37, including 16 KB page-size devices). It is part of the broader **Albatross** ecosystem (including Albatross Server, Core, Manager, etc.), originally named after a nostalgic VR project from the developer's university days.
+**Albatross Android** is a high-performance, low-impact hooking and reflection framework designed for Android systems (Android 8.0+, API 26+; verified across Android 8.0–17 / API 26–37, including 16 KB page-size devices). It is part of the broader **Albatross** ecosystem (including Albatross Server, Core, Manager, etc.), originally named after a nostalgic VR project from the developer's university days.
 
 The framework enables method hook/field access through **Hooker classes (mirror classes)** that declaratively describe targets. The system automatically deduces target methods/fields and allows seamless interaction with hooked classes. Unlike traditional reflection-based approaches, it eliminates performance overhead while maintaining safety and compatibility.
 
@@ -37,18 +37,18 @@ Albatross adheres to the following design goals:
 - **Code Tracing**: `Stalker` exposes instruction-level tracing with call/ret/exec/block/compile events, transformers and register-level callouts.
 - **Java Method Tracing**: the `ocean` module (`OceanTracker`/`OceanSinker`) traces calls, returns and field access, with keyword/string/default sinkers.
 - **Async RPC**: `@AsyncRpc` moves long-running RPC methods off the agent's epoll loop onto worker threads.
+- **Zero ClassLoader Loading**: `Albatross.definePluginDex` defines agent/plugin classes into an existing loader (no `InMemoryDexClassLoader`, no `dexElements` changes); `classLoaderCensus()` verifies the result.
+- **Identity Projection**: `setCurrentApplicationOverride` / `setCurrentPackageNameOverride` / `setCurrentProcessNameOverride` project guest identity without touching `/proc` or AMS ownership.
+- **Namespace-aware**: `frameworkPackage()` / `frameworkPrefix()` / `corePrefix()` derive the real framework package, so stack filtering and whitelists survive package renaming.
 - **16 KB Page Support**: native libraries are aligned for Android 15+ 16 KB page-size devices.
 - **Multi-Use**: Functions as both hooking library and high-performance reflection alternative.
 - **Easy Deployment**: Mirror-class  simplifies complex hooking logic
 
 ###  Platform Support
 - **Android Versions**:
-    - Tested in 4.0.0: API 29, 30, 34, 35 and 37 (x86, x86_64, arm64; including 16 KB page-size devices); API 24-28 use the same compatibility paths
-    - Full support: API 26-37 (8.0-17)
-    - Instruction hook: API 24-37 (7.0-17)
-    - Method hook: API 24-37 (7.0-17)
-    - Field access: API 26-37 (8.0-17)
-    - ❌ Unsupported: API 23 and below (6.0 Marshmallow and earlier)
+    - Full support: **Android 8.0–17 (API 26–37)** (verified across API 26, 28, 29, 31, 33, 34, 35, 36 and 37 on x86, x86_64 and arm64, including 16 KB page-size devices)
+    - Instruction hook / Method hook / Field access: API 26–37 (8.0–17)
+    - ❌ Unsupported: API 25 and below (Android 7.1 and earlier; rejected cleanly at runtime)
     - Integration: It is necessary to ensure that the target application process does not have an Lsposed environment. When using frida injection, the java environment of frida needs to be cleared
 - **Architectures**: x86, x86_64, ARM, ARM64
 
@@ -99,6 +99,16 @@ Demo application (applicationId `qing.albatross.demo64`).
 
 ### `app32` 
 32-bit demo application (applicationId `qing.albatross.demo32`).
+
+## What's New in 4.1.0
+
+- **Zero-ClassLoader loading** — `definePluginDex` / `getDefinedDexClassNames` / `unloadClasses` / `classLoaderCensus`; no extra `DexClassLoader` is created.
+- **Identity projection** — process name, application and package name overrides with lazy, fail-open hooks.
+- **Namespace-aware helpers** — `frameworkPackage()` / `frameworkPrefix()` / `corePrefix()` for renamed builds.
+- **Inline-prevention and dynamic-hook robustness** — caller-discovery de-duplication, thread-scoped async prevention, dead dynamic-hook handle retry.
+- **Native annotations** — `@FuncReplace` / `@FuncBeforeCall` / `@FuncAfterCall`, `@TargetLibrary(pendingHook = true)`, `CallWay.NO_JIT`.
+- **RPC contract** — RPC stubs must be declared `native` so AOT/JIT inlining cannot silently bypass them.
+- **New regression tests** — proxy/GC race, GC-root frame tests, RPC stress, process-name projection.
 
 ## What's New in 4.0.0
 

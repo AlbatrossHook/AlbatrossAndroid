@@ -229,10 +229,26 @@ public static native int getMethodHookCount(Member method);
 ```java
 public static native void decompileAll();                                    // Decompile all methods
 public static native boolean decompileMethod(Member method, boolean allowInline);
-public static boolean addDecompileMethod(Member target, Member hook, int dexPc);
-public static boolean preventMethodInlining(Member method);
+public static boolean addDecompileMethod(Member caller, Member target, int depth);
+public static int[] preventMethodInlining(Member target);                     // returns {found, queued}
+public static int getInlineMaxCodeUnits();
+public static void setInlinePreventScope(int scope);                          // INLINE_PREVENT_SCOPE_FULL / _LOADED_ONLY
+public static int getMethodEntryKind(Member method);                          // ENTRY_INTERPRETER / ENTRY_AOT / ENTRY_JIT / ...
+public static int getJitInlineGate();                                         // symbol-resolution bitmap of the compile-time inlining gate
+public static void setInlinePreventAsync(boolean async);                       // run caller discovery on a background thread
+public static boolean isInlinePreventAsync();
+public static void flushInlinePrevent();                                       // wait for the async discovery queue to drain
+public static int[] getInlinePreventStats();                                   // {cookieOk, cookieUnavailable, indexBuilt, indexQueries}
+public static void setForceNoDexCookie(boolean force);                         // test/diagnostic: force the per-class fallback path
+public static boolean isFrameworkAot();                                       // whether the framework's own classes are AOT-compiled (embedded + pm compile)
 ```
-**Decompilation and inlining prevention.**
+**Decompilation and inlining prevention.** When installing a hook the framework automatically locates callers that may already have inlined the target and decompiles them back to the interpreter — that is the only way to remove an inline copy already baked into AOT/JIT code (ART's Deoptimize only changes the target's own entry point). The threshold defaults to 32 (ART's own inline limit); set it to 0 to disable this behaviour. `setInlinePreventScope(INLINE_PREVENT_SCOPE_LOADED_ONLY)` scans loaded classes only (faster, but misses callers not loaded yet). `getMethodEntryKind` / `getJitInlineGate` are self-check helpers for the current entry kind and whether the compile-time inlining gate was installed.
+
+**Async discovery.** With `setInlinePreventAsync(true)` the "find callers that may have inlined the target and decompile them" step runs on a background thread and hook installation returns immediately. The hook itself is still installed synchronously (the entry point is replaced and future inlining is blocked); only the removal of inline copies that already existed *before* the hook is deferred, so there is a short window where such copies still run. Use `flushInlinePrevent()` when you need determinism. Recommended when installing dozens of hooks during app launch/attach on large apps — otherwise caller discovery can exceed the client's init timeout.
+
+**Diagnostics.** `getInlinePreventStats()` returns `{cookieOk, cookieUnavailable, indexBuilt, indexQueries}`. `cookieUnavailable` should stay 0 on Android 10+; a non-zero value means dex cookie parsing degraded and discovery fell back to the slow "enumerate every class" path. `setForceNoDexCookie(true)` is test-only and forces that fallback path.
+
+**`isFrameworkAot()`** returns true when the framework's own classes are AOT-compiled (the "embed the framework in the APK, then `pm compile`" setup). Mirror classes (`@FieldRef`) get their field offsets rewritten at init; AOT code bakes those offsets at compile time, so the rewrite has no effect there and features that read mirror fields (including caller discovery) are unusable in that setup. An injected agent dex is never AOT-compiled, so this is false in the normal deployment. Regression tests that depend on mirror fields should skip when it is true.
 
 ### `disableCompileBackupCall`
 ```java
@@ -254,7 +270,7 @@ public static boolean backupField(Field target, Field backup) throws FieldExcept
 ```java
 public static boolean isFieldEnable();
 ```
-**Checks whether field hooking is enabled** (disabled by default on Android ≤7.0).
+**Checks whether field hooking is enabled** (enabled by default on supported Android 8.0+ / API 26+ devices unless disabled via `disableFieldBackup()`).
 
 ### Field Backup Control
 ```java
@@ -531,6 +547,26 @@ A wrapper around common libc functions (`open`, `read`, `write`, `close`, `mallo
 
 ---
 
+## 4.1.0 Additions
+
+- **Zero-ClassLoader loading (Route A)**
+  - `static int Albatross.definePluginDex(String dexPath)` — defines the dex's classes into an existing loader in dependency order. Returns `0` success, `1` already defined with identical content, `2` content changed and the names are pinned to old Classes (restart required), `<0` failure.
+  - `static String[] Albatross.getDefinedDexClassNames(String dexPath)` — dot-separated class names defined from that dex, or null when unknown.
+  - `static void Albatross.unloadClasses(Collection<Class<?>>)` — unhook per class (with zero-loader you cannot unhook per loader); on success the native CLASS_HOOK flag is cleared so a plugin reload may reuse the same Class.
+  - `static String Albatross.classLoaderCensus()` — one `tag|class|identityHash|toString` line per loader; use it to verify there is no `InMemoryDexClassLoader` and that agent/app are not the same loader instance.
+- **Inline prevention**
+  - `static void Albatross.runWithAsyncInlinePrevent(Runnable)` — force asynchronous caller discovery for the current thread (restored afterwards); for plugin lifecycle callbacks where hooking must stay fast.
+  - Caller discovery de-duplicates expanded callees (diamonds/cycles no longer expand exponentially).
+- **Dynamic hooks** — `hookMethod` is concurrency-safe: a concurrently unhooked handle is conditionally removed and the install retried, so `IllegalStateException` never escapes (returns a live handle or null).
+- **Identity projection**
+  - `static void Albatross.setCurrentProcessNameOverride(String)` — projects `Process.myProcessName()` (API 33+) and `ActivityThread.currentProcessName()`; null/empty falls back to the host value.
+  - `setCurrentApplicationOverride` / `setCurrentPackageNameOverride` / `clearIdentityOverride`.
+  - `static String peekProcessNameOverride()` / `static Application peekApplicationOverride()` — host tests only.
+- **Namespace-derived helpers** — `frameworkPackage()`, `frameworkPrefix()`, `corePrefix()` (derived from the runtime class name of `Albatross`; used for stack filtering/whitelists in renamed builds).
+- **Native/Stalker** — `AlbNative.stalkerConfigureWindow(timeoutMs, maxEvents)`; `Stalker.tryFollowThread` writes the window config before validating the tid, so a failed follow does not revive a stopped window.
+- **RPC contract** — client RPC methods that are not `@Broadcast` and server `@Broadcast` implementations must be declared `native`; otherwise `registerApi`/`registerMethod` throws.
+- **Annotations** — `@FuncReplace` / `@FuncBeforeCall` / `@FuncAfterCall`, `@TargetLibrary.pendingHook`, `CallWay.NO_JIT`; `@StaticMethodBackup.targetExec` now defaults to `DO_NOTHING`; `@ArgumentType`/`@ArgumentTypeName` honor `className`/`targetClass`.
+
 ## 4.0.0 Additions
 
 This page documents the core API. 4.0.0 adds:
@@ -633,8 +669,8 @@ AlbNative.hookNative(LiblogH.class, "log");
 
 ## Important Notes
 
-1. **Field Hooking Limitations**:
-   - Disabled by default on Android ≤7.1
+1. **Android Version Baseline**:
+   - Requires Android 8.0 (API 26) or newer (API < 26 is rejected cleanly at runtime); field backup is enabled by default on API 26+
 
 2. **Compilation Strategies**:
    - Debug mode: no optimizations, keeps the original execution mode

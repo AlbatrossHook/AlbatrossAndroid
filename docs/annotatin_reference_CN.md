@@ -84,6 +84,13 @@ Albatross提供了丰富的注解来定义方法和构造函数的Hook和备份�
 | `required()`     | `boolean`       | 如果为true，找不到字段时抛出错误 |
 | `option()`       | `int`           | 解析选项（如`DefOption.VIRTUAL`）  |
 
+**写目标字段（包括 `final` 字段）。** `hookClass()` 之后 Hooker 字段就是目标字段的别名，读写直达目标的
+实例/静态存储。目标 `final` 字段可以写：绑定时框架只清掉 **Hooker 字段** 的 `ACC_FINAL`（目标类不受
+影响），所以在任何类里写都能成功，各 Android 版本一致。**不要用源码直读目标字段来做写后自检**——
+javac 会把「`final` + 常量表达式」的字段当编译期常量内联（实例 `final` 也一样），读到的可能是旧值而
+写入其实已经落地；回读请用 Hooker 字段、`java.lang.reflect.Field.get` 或 `FieldDef`。embedded + AOT
+形态下读写请一律改用 `FieldDef`（运行期改写的偏移对 AOT 编译过的代码不可见）。
+
 ---
 
 ## 执行选项（`ExecutionOption`）
@@ -213,6 +220,29 @@ class ApiHooker {
 }
 ```
 
+### `@FuncReplace` / `@FuncBeforeCall` / `@FuncAfterCall`（4.1.0）
+
+三个注解用于声明 native 回调槽（`AlbNative.hookNative` 识别；当前版本只识别注解并记录
+`not implemented yet`，尚未启用回调语义）：
+
+- `@FuncReplace`：整体替换目标函数。
+- `@FuncBeforeCall`：目标函数执行前回调，随后继续执行原函数。
+- `@FuncAfterCall`：目标函数返回后回调，可读取/覆盖返回值。
+
+```java
+@TargetLibrary("api")
+class ApiSlots {
+  @FuncReplace
+  static int getInt(int v) { ... }
+
+  @FuncBeforeCall("native_init")
+  static void beforeInit() { ... }
+}
+```
+
+### `@TargetLibrary(pendingHook = true)`（4.1.0）
+`pendingHook` 打开后允许在目标库尚未加载时先登记 Hook，库加载完成后再安装。
+
 ### `@Word64`
 在32位平台上，`long`参数/返回值默认按单字处理。用`@Word64`标记参数或方法，强制按64位处理。
 
@@ -228,7 +258,7 @@ private static native long readCounter(int base);
 - **`@Alias`** — `@Target(FIELD, METHOD)`，`String value()`。给方法/字段起别名，混淆后仍能找到目标。
 - **`@ByName`** — `@Target(FIELD, METHOD)`，`String value()`，`boolean onlyAnno()`。按名字匹配目标成员。
 - **`@ExecutionMode`** — `@Target(METHOD)`，`int value()`（默认`NATIVE_CODE`）。设置单个方法的执行模式。
-- **`@CallWay`** — 常量类：`ORIGIN=0`、`CURRENT=1`、`MIRROR=2`。定义备份方法如何调用原始方法。
+- **`@CallWay`** — 常量类：`ORIGIN=0`、`CURRENT=1`、`MIRROR=2`、`NO_JIT=4`（禁用 JIT 编译的调用方式）。定义备份方法如何调用原始方法。
 - **`@AsyncRpc`** — `qing.albatross.server.AsyncRpc`，`@Target(METHOD)`。标记 RPC 方法异步执行：agent 将其交给工作线程，耗时/阻塞调用不会占用 epoll 循环。
 
 ---
