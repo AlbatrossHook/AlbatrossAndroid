@@ -29,9 +29,9 @@ import qing.albatross.annotation.ByName;
 import qing.albatross.annotation.ExecutionOption;
 import qing.albatross.annotation.ExecutionMode;
 import qing.albatross.classloader.BaseDexClassLoaderH;
+import qing.albatross.classloader.DexPathList;
 import qing.albatross.classloader.Element;
 import qing.albatross.common.SafeToString;
-import qing.albatross.common.ThreadConfig;
 import qing.albatross.core.Albatross;
 import qing.albatross.core.InvocationContext;
 import qing.albatross.core.MethodInvokeFrame;
@@ -97,11 +97,9 @@ public class OceanTracker {
     addWhiteClass(Albatross.class);
     addWhiteClass(SinkerDelegate.class);
     addWhiteClass(OceanSinker.class);
-    Package thredConfigPackage = ThreadConfig.class.getPackage();
-    if (thredConfigPackage != null && !thredConfigPackage.getName().startsWith("qing.albatross"))
-      addWhitePackage(thredConfigPackage.getName());
-    else
-      addWhitePackage("qing.albatross.");
+    String frameworkPrefix = Albatross.frameworkPrefix();
+    if (!frameworkPrefix.isEmpty())
+      addWhitePackage(frameworkPrefix);
     try {
       addWhiteClass(Class.forName("java.lang.AbstractStringBuilder"));
     } catch (ClassNotFoundException e) {
@@ -266,7 +264,7 @@ public class OceanTracker {
    * 线程级追踪直接停当前线程(当前线程即被追踪线程); 全局追踪交给主线程停,
    * 避免在监听器分发过程中拆监听器。
    */
-  // 坑见 doc/pitfalls/pitfall-trace-window-timeout-20261004.md（主线程停止要投递）
+  // 坑
   static void requestStop(OceanSinker sinker, int reason) {
     if (stopRequested)
       return;
@@ -283,7 +281,7 @@ public class OceanTracker {
      * getMainHandler() 会 NPE 且投递的任务也没人跑：用 mainHandlerOrNull()，取不到
      * 就按"其他线程"的既有降级路径直接停（停止本身只 disarm + 延迟拆除，可从被追踪
      * 线程调用）。
-     * 坑见 doc/pitfalls/pitfall-java-host-route-no-activitythread-20261010.md
+     * 坑
      */
     Handler mainHandler = Albatross.mainHandlerOrNull();
     if (mainHandler == null) {
@@ -440,10 +438,16 @@ public class OceanTracker {
 
   @ExecutionMode(ExecutionOption.DISABLE_AOT)
   public static void dumpClassLoader(BaseDexClassLoader dexLoader) {
-    BaseDexClassLoaderH loader = Albatross.convert(dexLoader, BaseDexClassLoaderH.class);
-    Element[] dexElements = loader.pathList.dexElements;
-    for (Element dexElement : dexElements) {
-      DexFile d = dexElement.dexFile;
+    // 字段走 FieldDef（运行期反射），不再 convert 成镜像实例：镜像字段偏移对 AOT 代码无效，
+    if (BaseDexClassLoaderH.pathList == null || DexPathList.dexElements == null
+        || Element.dexFile == null)
+      return;
+    Object pathList = BaseDexClassLoaderH.pathList.get(dexLoader);
+    Object[] dexElements = pathList == null ? null : (Object[]) DexPathList.dexElements.get(pathList);
+    if (dexElements == null)
+      return;
+    for (Object dexElement : dexElements) {
+      DexFile d = Element.dexFile.get(dexElement);
       if (d == null)
         continue;
       Enumeration<String> dexEntries = d.entries();

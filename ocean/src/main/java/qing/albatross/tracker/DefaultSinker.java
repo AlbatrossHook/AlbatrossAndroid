@@ -29,6 +29,8 @@ import qing.albatross.core.Albatross;
 public class DefaultSinker extends OceanSinker {
 
   static final int METHOD_DESCRIPTION_CACHE_CAPACITY = 2048;
+  /** call() 缩进的最大层数(畸形 depth 的兜底, 见 call 内注释) */
+  static final int MAX_INDENT_DEPTH = 128;
 
   // 全局 trace 时每个被追踪线程的每次返回都要走这里；用带访问序的 LinkedHashMap 加
   // synchronized 会让所有线程串行在一把 monitor 上，改为无锁读取、只在上限内写入。
@@ -55,7 +57,14 @@ public class DefaultSinker extends OceanSinker {
   @Override
   public void call(MethodCallContext context, Member member) {
     StringBuilder stringBuilder = ThreadConfig.stringBuilder();
-    for (int i = 0; i < context.depth; i++) {
+    /* 缩进循环按"格式化用途"限幅: depth 是 native 派发传进来的帧深度, 正常只有几十;
+     * 一旦派发侧参数错位/内存坏损给出巨大正值(32 位变参栈槽错位曾实测), 这里会无界
+     * 追加空格 -> StringBuilder 膨胀到 GB 级, 被追踪线程几十秒不返回(整条 trace 卡死,
+     * 还会留下陈旧 top_quick_frame 毒害后续全线程走栈)。上限不影响可读性与
+     * 前缀里的真实 depth。 */
+    long depth = context.depth;
+    int indent = depth > MAX_INDENT_DEPTH ? MAX_INDENT_DEPTH : (int) (depth > 0 ? depth : 0);
+    for (int i = 0; i < indent; i++) {
       stringBuilder.append("  ");
     }
     if (Albatross.isMainThread()) {

@@ -56,7 +56,9 @@ public abstract class UnixRpcInstance {
     UnixRpcServer server = UnixRpcServer.create(socketPath, this, isAbstract, apis);
     if (server != null) {
       if (socketPath != null && socketPath.length() > 1) {
-        server.setName(apis[0].getName());
+        /* 不按 API 接口类名给线程命名：comm 会被截成 "qing.albatross." 这类
+         * 前缀，Java 栈转储里则是完整类名，是明显的注入特征。默认 Thread-N
+         * 与 ART 自己的线程一致。 */
         server.start();
       }
       return server;
